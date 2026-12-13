@@ -1,6 +1,8 @@
 package com.mimicenzymes.litematicafiller.mixin;
 
+import com.google.common.collect.ImmutableList;
 import com.mimicenzymes.litematicafiller.config.Configs;
+import com.mimicenzymes.litematicafiller.materials.MaterialListView;
 import fi.dy.masa.litematica.materials.MaterialListBase;
 import fi.dy.masa.litematica.materials.MaterialListEntry;
 import net.minecraft.world.item.ItemStack;
@@ -18,9 +20,39 @@ import java.util.Objects;
 import java.util.Set;
 
 @Mixin(value = MaterialListBase.class, remap = false)
-public abstract class MaterialListBaseMixin {
+public abstract class MaterialListBaseMixin implements MaterialListView {
 
     @Shadow @Final protected List<MaterialListEntry> materialListPreFiltered;
+    @Shadow protected ImmutableList<MaterialListEntry> materialListAll;
+
+    @Unique private ImmutableList<MaterialListEntry> lcf$blockRows;
+
+    // A fresh Litematica count replaces the source before the completion listener rebuilds the GUI.
+    @Inject(method = "setMaterialListEntries", at = @At("HEAD"))
+    private void lcf$invalidateBlockRows(List<MaterialListEntry> entries, CallbackInfo ci) {
+        lcf$blockRows = null;
+    }
+
+    @Override
+    public List<MaterialListEntry> lcf$getBlockRows() {
+        return lcf$blockRows == null ? materialListAll : lcf$blockRows;
+    }
+
+    @Override
+    public void lcf$showRows(List<MaterialListEntry> rows) {
+        if (rows == null) {
+            if (lcf$blockRows == null) return;
+            materialListAll = lcf$blockRows;
+            lcf$blockRows = null;
+        } else {
+            if (lcf$blockRows == null) lcf$blockRows = materialListAll;
+            materialListAll = ImmutableList.copyOf(rows);
+        }
+        // Do not notify the task completion listener for a presentation-only change.
+        MaterialListBase list = (MaterialListBase) (Object) this;
+        list.refreshPreFilteredList();
+        list.updateCounts();
+    }
 
     @Unique
     private final Set<MimicPreciseIgnoredKey> mimic_preciselyIgnored = new HashSet<>();
