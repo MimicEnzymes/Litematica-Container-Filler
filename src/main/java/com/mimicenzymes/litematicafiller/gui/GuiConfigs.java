@@ -36,6 +36,15 @@ public class GuiConfigs extends GuiConfigsBase {
 
     public GuiConfigs(Screen parent) {
         super(LIST_X, getListYForTab(), Reference.MOD_ID, parent, "litematica_container_filler.gui.title.configs");
+        this.useTitleHierarchy = false;
+    }
+
+    static void returnToParent(Screen child, Screen parent) {
+        // A parent link back to the closing picker would make Esc reopen it.
+        if (parent instanceof GuiBase gui && gui.getParent() == child) {
+            gui.setParent(null);
+        }
+        GuiBase.openGui(parent);
     }
 
     public GuiConfigs() {
