@@ -239,7 +239,12 @@ public class ContainerToolStateMachine {
             return;
         }
 
-        tickContinuousToolTrigger(client);
+        if (BatchController.get().active()) {
+            resetContinuousTriggerState();
+            if (phase == Phase.IDLE) return;
+        } else {
+            tickContinuousToolTrigger(client);
+        }
         if (continuousSameTargetCooldownTicks > 0) {
             continuousSameTargetCooldownTicks--;
         }
@@ -551,7 +556,19 @@ public class ContainerToolStateMachine {
     }
 
     private boolean clearContainer(Minecraft client, AbstractContainerMenu handler) {
-        ContainerClearOutputMode outputMode = getClearOutputMode();
+        return clearContainer(client, handler, getClearOutputMode());
+    }
+
+    void packOpened(BlockPos pos) {
+        mode = ContainerToolMode.PACK;
+        currentPos = pos;
+        currentOperationContinuous = false;
+        openedByTool = true;
+        uiWaitTicks = 0;
+        phase = Phase.PROCESSING;
+    }
+
+    boolean clearContainer(Minecraft client, AbstractContainerMenu handler, ContainerClearOutputMode outputMode) {
         boolean toInventory = outputMode == ContainerClearOutputMode.INVENTORY;
         boolean inventoryThenDrop = outputMode == ContainerClearOutputMode.INVENTORY_THEN_DROP;
         if (toInventory && !canAbsorbContainerIntoPlayerInventory(client, handler)) {
@@ -941,9 +958,10 @@ public class ContainerToolStateMachine {
             if (!ItemMatcher.isSameItem(slot.getItem(), packingStack)) continue;
             int before = slot.getItem().getCount();
             client.gameMode.handleContainerInput(handler.containerId, uiSlot(handler, slot), 0, ContainerInput.QUICK_MOVE, client.player);
-            moved += before;
+            moved += before - slot.getItem().getCount();
         }
 
+        if (moved < packingMovedCount) BatchController.get().packingIncomplete();
         if (moved == 0 && countItemInPlayerInv(client, packingStack) >= packingCountBefore + packingMovedCount) {
             send(client, "litematica_container_filler.message.tool_pack_no_matching_stack");
         }
@@ -1077,7 +1095,7 @@ public class ContainerToolStateMachine {
         return slots;
     }
 
-    private Map<Integer, ItemStack> readContainerSlots(AbstractContainerMenu handler, Minecraft client) {
+    Map<Integer, ItemStack> readContainerSlots(AbstractContainerMenu handler, Minecraft client) {
         Map<Integer, ItemStack> items = new LinkedHashMap<>();
         for (Slot slot : getContainerSlots(handler, client)) {
             if (!slot.getItem().isEmpty()) {
@@ -1087,7 +1105,7 @@ public class ContainerToolStateMachine {
         return items;
     }
 
-    private List<Slot> getContainerSlots(AbstractContainerMenu handler, Minecraft client) {
+    List<Slot> getContainerSlots(AbstractContainerMenu handler, Minecraft client) {
         List<Slot> slots = new ArrayList<>();
         for (Slot slot : handler.slots) {
             if (slot.container == null || slot.container == client.player.getInventory()) continue;
@@ -1538,6 +1556,7 @@ public class ContainerToolStateMachine {
     }
 
     private void fail(Minecraft client, String messageKey) {
+        BatchController.get().packingIncomplete();
         if (!currentOperationContinuous) {
             send(client, messageKey);
         }

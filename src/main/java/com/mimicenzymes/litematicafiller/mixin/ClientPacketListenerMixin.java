@@ -1,5 +1,6 @@
 package com.mimicenzymes.litematicafiller.mixin;
 
+import com.mimicenzymes.litematicafiller.tool.BatchController;
 import com.mimicenzymes.litematicafiller.config.Configs;
 import com.mimicenzymes.litematicafiller.core.RealContainerCache;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -18,5 +19,10 @@ public class ClientPacketListenerMixin {
         if (RealContainerCache.canUseOpNbtQuery()) {
             RealContainerCache.handleNbtResponse(packet.getTransactionId(), packet.getTag());
         }
+    }
+
+    @Inject(method = "handleContainerContent", at = @At("TAIL"))
+    private void lcf$batchContents(net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket packet, CallbackInfo ci) {
+        BatchController.get().inventoryReceived(packet.containerId());
     }
 }

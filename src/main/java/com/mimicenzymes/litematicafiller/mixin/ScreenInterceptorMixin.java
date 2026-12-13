@@ -1,5 +1,6 @@
 package com.mimicenzymes.litematicafiller.mixin;
 
+import com.mimicenzymes.litematicafiller.tool.BatchController;
 import com.mimicenzymes.litematicafiller.config.Configs;
 import com.mimicenzymes.litematicafiller.core.AutoFillerStateMachine;
 import com.mimicenzymes.litematicafiller.tool.ContainerToolStateMachine;
@@ -23,7 +24,7 @@ public class ScreenInterceptorMixin {
             Screen currentScreen = ((Minecraft)(Object)this).screen;
             boolean shouldHideProjectionFillGui = Configs.HIDE_PROJECTION_FILL_GUI.getBooleanValue() &&
                     AutoFillerStateMachine.getInstance().shouldBlockScreens();
-            boolean shouldHideToolGui = ContainerToolStateMachine.getInstance().shouldBlockScreens();
+            boolean shouldHideToolGui = BatchController.get().reading() || ContainerToolStateMachine.getInstance().shouldBlockScreens();
             boolean shouldPreservePassiveScreen = currentScreen != null &&
                     !(currentScreen instanceof AbstractContainerScreen<?>) &&
                     (AutoFillerStateMachine.getInstance().isWorking() || ContainerToolStateMachine.getInstance().isWorking());
