@@ -281,7 +281,7 @@ public class GuiGlobalMaterialReplacementPicker extends GuiBase {
     }
 
     private void closeToParent() {
-        GuiBase.openGui(this.parent);
+        GuiConfigs.returnToParent(this, this.parent);
     }
 
     private void refreshFilter() {

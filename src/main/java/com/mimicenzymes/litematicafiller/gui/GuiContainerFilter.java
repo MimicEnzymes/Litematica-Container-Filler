@@ -13,6 +13,7 @@ import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
 import net.minecraft.util.Identifier;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -55,6 +56,7 @@ public class GuiContainerFilter extends GuiBase {
     public GuiContainerFilter(Screen parent) {
         this.parent = parent;
         this.setParent(parent);
+        this.useTitleHierarchy = false;
         this.title = StringUtils.translate("litematica_container_filler.gui.title.container_filter_picker");
     }
 
@@ -64,13 +66,17 @@ public class GuiContainerFilter extends GuiBase {
     }
 
     @Override
-    public boolean shouldCloseOnEsc() {
-        return true;
+    public boolean onKeyTyped(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+            this.close();
+            return true;
+        }
+        return super.onKeyTyped(keyCode, scanCode, modifiers);
     }
 
     @Override
     public void close() {
-        GuiBase.openGui(this.getParent());
+        GuiConfigs.returnToParent(this, this.parent);
     }
 
     @Override
@@ -108,7 +114,7 @@ public class GuiContainerFilter extends GuiBase {
         });
 
         ButtonGeneric back = new ButtonGeneric(footer.backX, footer.y, footer.backW, 20, "");
-        this.addButton(back, (button, mouseButton) -> GuiBase.openGui(parent));
+        this.addButton(back, (button, mouseButton) -> this.close());
     }
 
     @Override
