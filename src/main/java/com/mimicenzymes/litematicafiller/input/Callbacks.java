@@ -1,5 +1,6 @@
 package com.mimicenzymes.litematicafiller.input;
 
+import com.mimicenzymes.litematicafiller.tool.BatchController;
 import com.mimicenzymes.litematicafiller.config.Configs;
 import com.mimicenzymes.litematicafiller.gui.GuiConfigs;
 import com.mimicenzymes.litematicafiller.config.Hotkeys;
@@ -37,6 +38,15 @@ public class Callbacks implements IHotkeyCallback {
         if (key == Hotkeys.OPEN_CONFIG_GUI.getKeybind()) {
             GuiBase.openGui(new GuiConfigs(null));
             return true;
+        }
+
+        if (mc.player != null && Configs.ENABLE_MOD.getBooleanValue()) {
+            BatchController batch = BatchController.get();
+            if (key == Hotkeys.BATCH_TRIGGER.getKeybind()) { batch.preview(mc); return true; }
+            if (key == Hotkeys.BATCH_PAUSE.getKeybind()) { batch.togglePause(mc); return true; }
+            if (key == Hotkeys.BATCH_CANCEL.getKeybind()) { batch.cancel(mc); return true; }
+            if (batch.active() && (key == Configs.WORKING_STATE.getKeybind() || key == Hotkeys.TOOL_TRIGGER.getKeybind()
+                    || key == Hotkeys.FILL_CONTAINER.getKeybind())) return true;
         }
 
         ConfigBooleanHotkeyed toggleConfig = getBooleanHotkeyConfig(key);
@@ -84,6 +94,7 @@ public class Callbacks implements IHotkeyCallback {
         }
 
         if (key == Hotkeys.TOOL_CLOSE_ALL.getKeybind()) {
+            BatchController.get().abort(mc);
             AutoFillerStateMachine.getInstance().emergencyStop(mc);
             Configs.WORKING_STATE.setBooleanValue(false);
             ContainerToolStateMachine.getInstance().closeAll(mc);

@@ -1,5 +1,6 @@
 package com.mimicenzymes.litematicafiller.gui;
 
+import com.mimicenzymes.litematicafiller.tool.BatchController;
 import com.mimicenzymes.litematicafiller.Reference;
 import com.mimicenzymes.litematicafiller.config.Configs;
 import com.mimicenzymes.litematicafiller.config.Hotkeys;
@@ -66,6 +67,20 @@ public class GuiConfigs extends GuiConfigsBase {
             x += botton.getWidth() + 2;
         }
 
+        if (tab == Tab.BATCH) {
+            var batch = BatchController.get();
+            var button = new ButtonGeneric(10, 50, 130, 20, BatchController.tr(batch.active() ? "pauseButton" : "previewButton"));
+            this.addButton(button, (b, mouseButton) -> {
+                GuiBase.openGui(null);
+                batch.preview(MinecraftClient.getInstance());
+            });
+            if (batch.active()) {
+                this.addButton(new ButtonGeneric(145, 50, 90, 20, BatchController.tr("cancel")), (b, mouseButton) -> {
+                    GuiBase.openGui(null);
+                    batch.cancel(MinecraftClient.getInstance());
+                });
+            }
+        }
         if (tab == Tab.RENDER) {
             String label = fi.dy.masa.malilib.util.StringUtils.translate("litematica_container_filler.gui.button.render_editor");
             ButtonGeneric button = new ButtonGeneric(10, 50, 180, 20, label);
@@ -98,16 +113,22 @@ public class GuiConfigs extends GuiConfigsBase {
                 list.add(new ConfigOptionWrapper(Configs.CONTAINER_FILTER_LIST));
             }
             case TOOLS -> Configs.TOOL_OPTIONS.forEach(c -> list.add(new ConfigOptionWrapper(c)));
+            case BATCH -> {
+                Configs.BATCH_OPTIONS.forEach(c -> list.add(new ConfigOptionWrapper(c)));
+                list.add(new ConfigOptionWrapper(Hotkeys.BATCH_TRIGGER));
+                list.add(new ConfigOptionWrapper(Hotkeys.BATCH_PAUSE));
+                list.add(new ConfigOptionWrapper(Hotkeys.BATCH_CANCEL));
+            }
             case RENDER -> Configs.RENDER_OPTIONS.forEach(c -> list.add(new ConfigOptionWrapper(c)));
             case HOTKEYS -> Hotkeys.HOTKEY_LIST.forEach(h -> list.add(new ConfigOptionWrapper(h)));
         }
         return list;
     }
 
-    public enum Tab { FEATURE, LOGISTICS, DATA, FILTER, TOOLS, RENDER, HOTKEYS }
+    public enum Tab { FEATURE, LOGISTICS, DATA, FILTER, TOOLS, BATCH, RENDER, HOTKEYS }
 
     private static int getListYForTab() {
-        return tab == Tab.RENDER ? LIST_Y_WITH_EXTRA_BUTTON : LIST_Y_COMPACT;
+        return tab == Tab.RENDER || tab == Tab.BATCH ? LIST_Y_WITH_EXTRA_BUTTON : LIST_Y_COMPACT;
     }
 
     private static class ConfigListWidget extends WidgetListConfigOptions {
