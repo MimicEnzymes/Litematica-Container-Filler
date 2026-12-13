@@ -1,5 +1,6 @@
 package com.mimicenzymes.litematicafiller;
 
+import com.mimicenzymes.litematicafiller.tool.BatchController;
 import com.mimicenzymes.litematicafiller.config.Configs;
 import com.mimicenzymes.litematicafiller.gui.GuiConfigs;
 import com.mimicenzymes.litematicafiller.materials.MaterialListReplacementRefresh;
@@ -48,6 +49,7 @@ public class LitematicaContainerFillerClient implements ClientModInitializer {
             }
 
             if (!com.mimicenzymes.litematicafiller.config.Configs.ENABLE_MOD.getBooleanValue()) {
+                BatchController.get().abort(client);
                 stopActiveWorkForDisabledMod(client);
                 ClickPacketRateLimiter.reset();
                 updateFillProtectionSnapshot(client);
@@ -58,6 +60,7 @@ public class LitematicaContainerFillerClient implements ClientModInitializer {
                 list.lcf$tickMaterialList();
             }
             handleFillStateProtection(client);
+            if (client.world == null || client.player == null) BatchController.get().abort(client);
 
             if (client.world != null) {
                 AutoFillerStateMachine filler = AutoFillerStateMachine.getInstance();
@@ -74,12 +77,13 @@ public class LitematicaContainerFillerClient implements ClientModInitializer {
                     updateFillProtectionSnapshot(client);
                     return;
                 }
+                BatchController.get().tick(client);
                 if (fillerActive || !filler.isIdle()) {
                     filler.tick(client);
                 } else {
                     ClickPacketRateLimiter.setOperationActive(false);
                 }
-                if (toolActive) {
+                if (toolActive || tool.isWorking()) {
                     tool.tick(client);
                 }
                 if (handleClickPacketOverflow(client, filler, tool)) {
@@ -93,7 +97,7 @@ public class LitematicaContainerFillerClient implements ClientModInitializer {
                 ContainerHighlighter.tick(client);
 
                 boolean passThroughScan = isPlayerMovingFast(client);
-                if (workEnabled && (filler.canQueueMoreTasks() || passThroughScan)) {
+                if (workEnabled && !BatchController.get().active() && (filler.canQueueMoreTasks() || passThroughScan)) {
                     workerTickTimer++;
                     int scanInterval = getWorkerScanInterval(client, filler);
                     if (workerTickTimer >= scanInterval) {
@@ -119,6 +123,7 @@ public class LitematicaContainerFillerClient implements ClientModInitializer {
         if (!ClickPacketRateLimiter.consumeOverflowed()) {
             return false;
         }
+        BatchController.get().abort(client);
 
         Configs.WORKING_STATE.setBooleanValue(false);
         filler.emergencyStop(client);

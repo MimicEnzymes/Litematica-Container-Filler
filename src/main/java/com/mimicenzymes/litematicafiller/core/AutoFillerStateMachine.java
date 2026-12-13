@@ -1,5 +1,6 @@
 package com.mimicenzymes.litematicafiller.core;
 
+import com.mimicenzymes.litematicafiller.tool.BatchController;
 import com.mimicenzymes.litematicafiller.config.Configs;
 import com.mimicenzymes.litematicafiller.config.QuickShulkerOpenMode;
 import com.mimicenzymes.litematicafiller.dependency.DependencyChecker;
@@ -441,7 +442,7 @@ public class AutoFillerStateMachine {
     }
 
     private boolean hasExtractableGarbage(BlockPos pos, Map<Integer, ItemStack> requiredItems, Map<Integer, ItemStack> trueData, boolean isCrafter, Set<Integer> ignoredSlots) {
-        if (!Configs.DROP_EXTRACTED_ITEMS.getBooleanValue()) return false;
+        if (!shouldDropExtractedItems()) return false;
         int maxSlot = isCrafter ? 9 : 54;
         for (int i = 0; i < maxSlot; i++) {
             if (ignoredSlots.contains(i)) continue;
@@ -538,7 +539,7 @@ public class AutoFillerStateMachine {
 
         boolean canExtractSomething = false;
         if (hasGarbageToExtract) {
-            if (Configs.DROP_EXTRACTED_ITEMS.getBooleanValue() || getEmptySlots(client).size() > 0) {
+            if (shouldDropExtractedItems() || getEmptySlots(client).size() > 0) {
                 canExtractSomething = true;
             } else {
                 for (int i = 0; i < 54; i++) {
@@ -562,7 +563,7 @@ public class AutoFillerStateMachine {
                 return true;
             }
 
-            if (hasGarbageToExtract && !Configs.DROP_EXTRACTED_ITEMS.getBooleanValue() && getEmptySlots(client).size() == 0) {
+            if (hasGarbageToExtract && !shouldDropExtractedItems() && getEmptySlots(client).size() == 0) {
                 if (Configs.STORE_ORDERLY.getBooleanValue() && findStashAction(client, currentTask.requiredItems.values()) != null) {
                     sendFeedback(client, Text.translatable("litematica_container_filler.message.task_dispatched").getString(), true);
                     return true;
@@ -753,13 +754,17 @@ public class AutoFillerStateMachine {
     public boolean isSilentlyExtracting() { return silentlyExtracting; }
     public void clearBlacklist() { failedContainers.clear(); blacklistedSlots.clear(); }
 
+    private boolean shouldDropExtractedItems() {
+        return !BatchController.get().active() && Configs.DROP_EXTRACTED_ITEMS.getBooleanValue();
+    }
+
     private boolean isCreativeFillEnabled() {
         MinecraftClient client = MinecraftClient.getInstance();
         return isCreativeFillEnabled(client);
     }
 
     private boolean isCreativeFillEnabled(MinecraftClient client) {
-        return client != null && client.player != null && client.player.isCreative() && Configs.ENABLE_CREATIVE_FILL.getBooleanValue();
+        return !BatchController.get().active() && client != null && client.player != null && client.player.isCreative() && Configs.ENABLE_CREATIVE_FILL.getBooleanValue();
     }
 
     private void clearMaterialFailuresForCreativeFill() {
@@ -1032,7 +1037,7 @@ public class AutoFillerStateMachine {
                 }
             }
 
-            if (isCrafter && LitematicaContainerReader.doesCrafterNeedLocking(currentTask.targetPos, client)) {
+            if (isCrafter && !BatchController.get().copying() && LitematicaContainerReader.doesCrafterNeedLocking(currentTask.targetPos, client)) {
                 needsAction = true;
             }
 
@@ -1164,7 +1169,7 @@ public class AutoFillerStateMachine {
         }
 
         if (hasGarbageToExtract) {
-            if (Configs.DROP_EXTRACTED_ITEMS.getBooleanValue() || getEmptySlots(client).size() > 0) return true;
+            if (shouldDropExtractedItems() || getEmptySlots(client).size() > 0) return true;
             for (int i = 0; i < 54; i++) {
                 if (ignoredSlots.contains(i)) continue;
 
@@ -1317,7 +1322,7 @@ public class AutoFillerStateMachine {
     }
 
     private void openTargetContainer(MinecraftClient client, BlockPos pos) {
-        if (currentTask != null && !currentTask.forcedManual && !isTargetReachable(client, pos)) {
+        if (currentTask != null && (!currentTask.forcedManual || BatchController.get().active()) && !isTargetReachable(client, pos)) {
             AreaScanner.clearAttemptCooldown(pos);
             reset();
             return;
@@ -1370,11 +1375,11 @@ public class AutoFillerStateMachine {
     private boolean currentCrafterNeedsLocking(MinecraftClient client) {
         if (currentTask == null || client.world == null) return false;
         if (!(client.world.getBlockState(currentTask.targetPos).getBlock() instanceof net.minecraft.block.CrafterBlock)) return false;
-        return LitematicaContainerReader.doesCrafterNeedLocking(currentTask.targetPos, client);
+        return !BatchController.get().copying() && LitematicaContainerReader.doesCrafterNeedLocking(currentTask.targetPos, client);
     }
 
     private Set<Integer> currentIgnoredSlots(MinecraftClient client) {
-        if (currentTask == null || client.world == null) return Collections.emptySet();
+        if (currentTask == null || BatchController.get().copying() || client.world == null) return Collections.emptySet();
         return LitematicaContainerReader.getIgnoredSlots(currentTask.targetPos, client.world.getRegistryManager());
     }
 
@@ -1824,8 +1829,8 @@ public class AutoFillerStateMachine {
     private void executeBurstFill(MinecraftClient client, ScreenHandler handler) {
         int syncId = handler.syncId;
         int delay = Configs.ENABLE_SAFETY_DELAY.getBooleanValue() ? Configs.FILL_DELAY.getIntegerValue() : 0;
-        boolean dropExtracted = Configs.DROP_EXTRACTED_ITEMS.getBooleanValue();
-        boolean dropEmptySchematicExtras = Configs.DROP_ITEMS_FROM_EMPTY_SCHEMATIC_CONTAINERS.getBooleanValue();
+        boolean dropExtracted = shouldDropExtractedItems();
+        boolean dropEmptySchematicExtras = !BatchController.get().active() && Configs.DROP_ITEMS_FROM_EMPTY_SCHEMATIC_CONTAINERS.getBooleanValue();
         boolean isCreativeFill = isCreativeFillEnabled(client);
 
         if (!handler.getCursorStack().isEmpty()) {
@@ -1870,6 +1875,7 @@ public class AutoFillerStateMachine {
             for (int i = 0; i < 9; i++) {
                 if (ignoredSlots.contains(i)) continue;
 
+                if (BatchController.get().copying()) continue;
                 boolean shouldBeDisabled = targetDisabled != null && targetDisabled.contains(i);
                 if (shouldBeDisabled != crafterHandler.isSlotDisabled(i)) {
                     if (crafterHandler.getSlot(i).hasStack()) {
@@ -2194,7 +2200,7 @@ public class AutoFillerStateMachine {
 
     private void finishTaskAndReturn(MinecraftClient client) {
         BlockPos completedPos = currentTask.targetPos.toImmutable();
-        RealContainerCache.putPredicted(completedPos, currentTask.requiredItems);
+        if (!BatchController.get().active()) RealContainerCache.putPredicted(completedPos, currentTask.requiredItems);
         failedContainers.remove(completedPos);
         missingMaterialMarkers.remove(completedPos);
         AreaScanner.clearAttemptCooldown(completedPos);
