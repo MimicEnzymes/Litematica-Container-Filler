@@ -1,5 +1,6 @@
 package com.mimicenzymes.litematicafiller.config;
 
+import com.mimicenzymes.litematicafiller.tool.BatchAction;
 import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -134,6 +135,24 @@ public class Configs implements IConfigHandler {
     public static final ConfigColor HIGHLIGHT_COLOR_FILLING         = new ConfigColor("litematica_container_filler.config.name.highlightColorFilling", "0xD00DFFF2", "litematica_container_filler.config.comment.highlightColorFilling");
     public static final ConfigColor HIGHLIGHT_COLOR_QUEUED          = new ConfigColor("litematica_container_filler.config.name.highlightColorQueued", "0xC0FFB02E", "litematica_container_filler.config.comment.highlightColorQueued");
     public static final ConfigColor HIGHLIGHT_COLOR_MISSING_MATERIAL = new ConfigColor("litematica_container_filler.config.name.highlightColorMissingMaterial", "0xD0FF385C", "litematica_container_filler.config.comment.highlightColorMissingMaterial");
+
+    public static final ConfigBoolean BATCH_ENABLED = new ConfigBoolean("litematica_container_filler.config.name.batchEnabled", false, "litematica_container_filler.config.comment.batchEnabled");
+    public static final ConfigOptionList BATCH_ACTION = new ConfigOptionList("litematica_container_filler.config.name.batchAction", BatchAction.PROJECTION, "litematica_container_filler.config.comment.batchAction");
+    public static final ConfigBoolean BATCH_CROSSHAIR = new ConfigBoolean("litematica_container_filler.config.name.batchCrosshair", false, "litematica_container_filler.config.comment.batchCrosshair");
+    public static final ConfigBoolean BATCH_SKIP_COMPLETE = new ConfigBoolean("litematica_container_filler.config.name.batchSkipComplete", true, "litematica_container_filler.config.comment.batchSkipComplete");
+    public static final ConfigOptionList BATCH_OUTPUT = new ConfigOptionList("litematica_container_filler.config.name.batchOutput", ContainerClearOutputMode.INVENTORY, "litematica_container_filler.config.comment.batchOutput");
+    public static final ConfigBoolean BATCH_HAND = new ConfigBoolean("litematica_container_filler.config.name.batchHand", false, "litematica_container_filler.config.comment.batchHand");
+    public static final ConfigStringList BATCH_ITEMS = new ConfigStringList("litematica_container_filler.config.name.batchItems", ImmutableList.of("minecraft:cobblestone"), "litematica_container_filler.config.comment.batchItems");
+    public static final ConfigBoolean BATCH_HUD = new ConfigBoolean("litematica_container_filler.config.name.batchHud", true, "litematica_container_filler.config.comment.batchHud");
+    public static final List<IConfigBase> BATCH_OPTIONS = ImmutableList.of(
+            BATCH_ENABLED,
+            BATCH_ACTION,
+            BATCH_CROSSHAIR,
+            BATCH_SKIP_COMPLETE,
+            BATCH_OUTPUT,
+            BATCH_HAND,
+            BATCH_ITEMS,
+            BATCH_HUD);
 
     public static final List<IConfigBase> OPTIONS;
     public static final List<IConfigBase> CORE_OPTIONS;
@@ -274,6 +293,7 @@ public class Configs implements IConfigHandler {
         builder.addAll(LOGISTICS_OPTIONS);
         builder.addAll(FILTER_OPTIONS);
         builder.addAll(TOOL_OPTIONS);
+        builder.addAll(BATCH_OPTIONS);
         builder.addAll(RENDER_OPTIONS);
         OPTIONS = builder.build();
     }
