@@ -228,6 +228,7 @@ public class FillMaterialCalculator {
     public static void calculate(Object input, boolean silent, List<MaterialListEntry> fallbackEntries) {
         syncMaterialReplacementRules();
 
+        hasMissingData = false;
         itemStatsCache.clear();
         replacementSourceCache.clear();
         replacementScopeCache.clear();
@@ -282,10 +283,8 @@ public class FillMaterialCalculator {
         }
 
         if (placementsToScan.isEmpty()) {
-            if (calculateFromSchematicContainers(schematicSourcesToScan)) {
-                hasMissingData = false;
-            } else if (calculateFromMaterialListContainers(sourceMaterialList, fallbackEntries)) {
-                hasMissingData = false;
+            if (!calculateFromSchematicContainers(schematicSourcesToScan)) {
+                calculateFromMaterialListContainers(sourceMaterialList, fallbackEntries);
             }
             return;
         }
@@ -346,10 +345,8 @@ public class FillMaterialCalculator {
         }
 
         if (nbtMap.isEmpty()) {
-            if (calculateFromSchematicContainers(schematicSourcesToScan)) {
-                hasMissingData = false;
-            } else if (calculateFromMaterialListContainers(sourceMaterialList, fallbackEntries)) {
-                hasMissingData = false;
+            if (!calculateFromSchematicContainers(schematicSourcesToScan)) {
+                calculateFromMaterialListContainers(sourceMaterialList, fallbackEntries);
             }
             return;
         }
