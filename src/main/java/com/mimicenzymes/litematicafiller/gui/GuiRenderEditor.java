@@ -52,6 +52,10 @@ public class GuiRenderEditor extends GuiBase {
 
     private final Screen parent;
     private EditorTab tab = EditorTab.HIGHLIGHTS;
+    private int page;
+    private int pageCount;
+    private ControlLayout controlLayout;
+    private List<ControlSpec> visibleControls = List.of();
     private float previewYaw = -28.0f;
     private float previewPitch = 18.0f;
     private boolean draggingPreview = false;
@@ -65,6 +69,7 @@ public class GuiRenderEditor extends GuiBase {
     public GuiRenderEditor(Screen parent) {
         this.parent = parent;
         this.setParent(parent);
+        this.useTitleHierarchy = false;
         this.title = tr("litematica_container_filler.gui.title.render_editor");
     }
 
@@ -74,13 +79,8 @@ public class GuiRenderEditor extends GuiBase {
     }
 
     @Override
-    public boolean shouldCloseOnEsc() {
-        return true;
-    }
-
-    @Override
     public void onClose() {
-        GuiBase.openGui(this.getParent());
+        GuiConfigs.returnToParent(this, this.parent);
     }
 
     @Override
@@ -94,11 +94,30 @@ public class GuiRenderEditor extends GuiBase {
 
     private void addTabControls() {
         List<ControlSpec> controls = getControlsForTab();
-        ControlLayout layout = getControlLayout(controls.size());
-        for (int i = 0; i < controls.size(); i++) {
-            ControlRect rect = layout.rectFor(i);
-            controls.get(i).addButtons.accept(rect);
+        controlLayout = getControlLayout(controls.size());
+        int capacity = controlLayout.capacity();
+        pageCount = Math.max(1, Math.ceilDiv(controls.size(), capacity));
+        page = clamp(page, 0, pageCount - 1);
+        int first = page * capacity;
+        visibleControls = controls.subList(first, Math.min(first + capacity, controls.size()));
+        for (int i = 0; i < visibleControls.size(); i++) {
+            visibleControls.get(i).addButtons.accept(controlLayout.rectFor(i));
         }
+        if (pageCount > 1) {
+            Rect panel = getEditorLayout().controlsPanel;
+            int right = panel.x + panel.width - 10;
+            ButtonGeneric previous = new ButtonGeneric(right - 80, panel.y + 6, 20, 20, "<");
+            ButtonGeneric next = new ButtonGeneric(right - 20, panel.y + 6, 20, 20, ">");
+            previous.setEnabled(page > 0);
+            next.setEnabled(page + 1 < pageCount);
+            this.addButton(previous, (button, mouseButton) -> changePage(-1));
+            this.addButton(next, (button, mouseButton) -> changePage(1));
+        }
+    }
+
+    private void changePage(int delta) {
+        page += delta;
+        this.initGui();
     }
 
     private List<ControlSpec> getControlsForTab() {
@@ -369,6 +388,10 @@ public class GuiRenderEditor extends GuiBase {
                 return true;
             }
         }
+        if (KeyEvent.key() == GLFW.GLFW_KEY_ESCAPE) {
+            this.onClose();
+            return true;
+        }
         return super.onKeyTyped(KeyEvent);
     }
 
@@ -405,7 +428,9 @@ public class GuiRenderEditor extends GuiBase {
         drawCard(GuiContext, layout.controlsPanel.x, layout.controlsPanel.y, layout.controlsPanel.width, layout.controlsPanel.height);
         drawSectionHeader(GuiContext, tr("litematica_container_filler.gui.label.render_editor_preview"), layout.previewPanel.x + 16, layout.previewPanel.y + 12);
         drawSectionHeader(GuiContext, tr("litematica_container_filler.gui.label.render_editor_settings"), layout.controlsPanel.x + 16, layout.controlsPanel.y + 12);
-        drawTabDescription(GuiContext, layout.controlsPanel.x + 16, layout.controlsPanel.y + 31, layout.controlsPanel.width - 32);
+        if (layout.controlsPanel.height >= 84) {
+            drawTabDescription(GuiContext, layout.controlsPanel.x + 16, layout.controlsPanel.y + 31, layout.controlsPanel.width - 32);
+        }
         drawPreview(GuiContext, layout.preview.x, layout.preview.y, layout.preview.width, layout.preview.height, partialTicks);
         super.drawContents(GuiContext, mouseX, mouseY, partialTicks);
         drawTabButtonOverlay(GuiContext, mouseX, mouseY);
@@ -415,7 +440,9 @@ public class GuiRenderEditor extends GuiBase {
 
     private void drawTabDescription(GuiContext context, int x, int y, int width) {
         String key = "litematica_container_filler.gui.label.render_editor." + this.tab.key + ".desc";
+        int bottom = y + 22;
         for (String line : wrap(tr(key), Math.max(18, width / 6))) {
+            if (y >= bottom) break;
             drawString(context, line, x, y, MUTED);
             y += 11;
         }
@@ -498,6 +525,7 @@ public class GuiRenderEditor extends GuiBase {
             if (isPointInside(mouseX, mouseY, x, y, 86, 20)) {
                 if (value != this.tab) {
                     this.tab = value;
+                    this.page = 0;
                     this.initGui();
                 }
                 return true;
@@ -508,7 +536,7 @@ public class GuiRenderEditor extends GuiBase {
         int backX = this.getScreenWidth() - 106;
         int backY = this.getScreenHeight() - 30;
         if (isPointInside(mouseX, mouseY, backX, backY, 80, 20)) {
-            GuiBase.openGui(parent);
+            this.onClose();
             return true;
         }
 
@@ -617,11 +645,20 @@ public class GuiRenderEditor extends GuiBase {
     }
 
     private void drawTabControlsOverlay(GuiContext context, int mouseX, int mouseY) {
-        List<ControlSpec> controls = getControlsForTab();
-        ControlLayout layout = getControlLayout(controls.size());
-        for (int i = 0; i < controls.size(); i++) {
-            ControlRect rect = layout.rectFor(i);
-            ControlSpec control = controls.get(i);
+        if (pageCount > 1) {
+            Rect panel = getEditorLayout().controlsPanel;
+            String label = (page + 1) + "/" + pageCount;
+            int center = panel.x + panel.width - 50;
+            int top = panel.y + 6;
+            drawMaterialButton(context, center - 40, top, 20, 20, "<",
+                    page > 0 && isHover(mouseX, mouseY, center - 40, top, 20, 20), page > 0);
+            drawMaterialButton(context, center + 20, top, 20, 20, ">",
+                    page + 1 < pageCount && isHover(mouseX, mouseY, center + 20, top, 20, 20), page + 1 < pageCount);
+            drawString(context, label, center - this.getStringWidth(label) / 2, panel.y + 12, MUTED);
+        }
+        for (int i = 0; i < visibleControls.size(); i++) {
+            ControlRect rect = controlLayout.rectFor(i);
+            ControlSpec control = visibleControls.get(i);
             if (control.kind == ControlKind.STEPPER) {
                 drawStepperOverlay(context, mouseX, mouseY, rect.x, rect.y, rect.width, control.label.get());
             } else if (control.kind == ControlKind.COLOR) {
@@ -638,7 +675,13 @@ public class GuiRenderEditor extends GuiBase {
 
     private int drawButtonOverlay(GuiContext context, int mouseX, int mouseY, int x, int y, int width, String label) {
         boolean hovered = mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + 20;
-        drawMaterialButton(context, x, y, width, 20, fit(label, Math.max(12, width / 6)), hovered, false);
+        int space = width - 12;
+        int split = label.lastIndexOf(": ");
+        if (split > 0 && this.getStringWidth(label) > space) {
+            String value = label.substring(split);
+            label = fitToWidth(label.substring(0, split), space - this.getStringWidth(value)) + value;
+        }
+        drawMaterialButton(context, x, y, width, 20, fitToWidth(label, space), hovered, false);
         return y + 24;
     }
 
@@ -678,13 +721,14 @@ public class GuiRenderEditor extends GuiBase {
         int height = Math.max(96, screenH - top - bottomReserve);
         int gap = clamp(screenW / 80, 8, 14);
         int sideMargin = clamp(screenW / 48, 10, 18);
-        boolean stacked = screenW < 700 || (screenW < 900 && screenH > screenW * 0.78D);
+        boolean stacked = screenW < 560 || (screenW < 900 && screenH > screenW * 0.78D);
 
         if (stacked) {
             int panelW = Math.max(180, screenW - sideMargin * 2);
             int minPreviewH = Math.min(128, Math.max(72, height / 3));
             int previewH = clamp((int)(height * 0.42D), minPreviewH, Math.max(minPreviewH, height - 92));
-            int controlsH = Math.max(72, height - previewH - gap);
+            previewH = Math.min(previewH, height - gap - 58);
+            int controlsH = height - previewH - gap;
             Rect previewPanel = new Rect(sideMargin, top, panelW, previewH);
             Rect controlsPanel = new Rect(sideMargin, top + previewH + gap, panelW, controlsH);
             return new EditorLayout(
@@ -713,26 +757,17 @@ public class GuiRenderEditor extends GuiBase {
     }
 
     private ControlLayout getControlLayout(int controlCount) {
-        EditorLayout editor = getEditorLayout();
-        int startX = editor.controlsPanel.x + 12;
-        int startY = editor.controlsPanel.y + 54;
-        int availableW = Math.max(120, editor.controlsPanel.width - 24);
-        int availableH = Math.max(24, editor.controlsPanel.y + editor.controlsPanel.height - 34 - startY);
-        int rowH = 24;
-        int rows = Math.max(1, availableH / rowH);
-        int gap = availableW < 360 ? 6 : 8;
-        int minControlW = availableW < 360 ? 104 : 132;
-        int maxColumns = Math.max(1, (availableW + gap) / (minControlW + gap));
-        int columns = Math.max(1, (int)Math.ceil(controlCount / (double)rows));
-        columns = Math.min(columns, maxColumns);
-        rows = Math.max(1, (int)Math.ceil(controlCount / (double)columns));
-        int width = Math.max(112, (availableW - gap * (columns - 1)) / columns);
-        if (rows * rowH > availableH && columns < Math.max(1, (availableW + gap) / (104 + gap))) {
-            columns++;
-            rows = Math.max(1, (int)Math.ceil(controlCount / (double)columns));
-            width = Math.max(104, (availableW - gap * (columns - 1)) / columns);
-        }
-        return new ControlLayout(startX, startY, width, rowH, rows, gap);
+        Rect panel = getEditorLayout().controlsPanel;
+        int header = panel.height < 84 ? 30 : 54;
+        int availableW = panel.width - 24;
+        int rows = Math.max(1, (panel.height - header - 6) / 24);
+        int gap = 8;
+        // Leave enough room for both stepper buttons, the value field and reset.
+        int maxColumns = Math.max(1, (availableW + gap) / (190 + gap));
+        int columns = clamp(Math.ceilDiv(controlCount, rows), 1, maxColumns);
+        rows = clamp(Math.ceilDiv(controlCount, columns), 1, rows);
+        int width = (availableW - gap * (columns - 1)) / columns;
+        return new ControlLayout(panel.x + 12, panel.y + header, width, 24, rows, gap, columns);
     }
 
     private ColorControlLayout getColorControlLayout(int x, int y, int width) {
@@ -759,16 +794,24 @@ public class GuiRenderEditor extends GuiBase {
     private void drawPreview(GuiContext context, int x, int y, int width, int height, float partialTicks) {
         drawGradient(context, x, y, x + width, y + height, 0xFF111821, 0xFF172131);
         drawGrid(context, x, y, width, height);
-        String hint = this.tab == EditorTab.HUD
-                ? tr("litematica_container_filler.gui.label.hud_position_hint")
-                : tr("litematica_container_filler.gui.label.render_editor_drag");
-        int hintW = Math.max(48, Math.min(Math.max(48, width - 16), Math.max(84, width / 2)));
-        drawSoftRect(context, x + 8, y + 8, hintW, 18, 0xCC1D242E);
-        drawString(context, fit(hint, Math.max(8, (hintW - 12) / 6)), x + 16, y + 13, MUTED_SOFT);
-        switch (this.tab) {
-            case HIGHLIGHTS -> drawHighlightPreview(context, x, y, width, height);
-            case MARKERS -> drawMarkerPreview(context, x, y, width, height);
-            case HUD -> drawHudPreview(context, x, y, width, height);
+        context.enableScissor(x, y, x + width, y + height);
+        try {
+            int header = height >= 156 ? 30 : 0;
+            if (header > 0) {
+                String hint = this.tab == EditorTab.HUD
+                        ? tr("litematica_container_filler.gui.label.hud_position_hint")
+                        : tr("litematica_container_filler.gui.label.render_editor_drag");
+                int hintW = Math.min(width - 16, this.getStringWidth(hint) + 16);
+                drawSoftRect(context, x + 8, y + 8, hintW, 18, 0xCC1D242E);
+                drawString(context, fitToWidth(hint, hintW - 16), x + 16, y + 13, MUTED_SOFT);
+            }
+            switch (this.tab) {
+                case HIGHLIGHTS -> drawHighlightPreview(context, x, y + header, width, height - header);
+                case MARKERS -> drawMarkerPreview(context, x, y + header, width, height - header);
+                case HUD -> drawHudPreview(context, x, y, width, height);
+            }
+        } finally {
+            context.disableScissor();
         }
     }
 
@@ -815,21 +858,26 @@ public class GuiRenderEditor extends GuiBase {
                 new StatePreview("manual_needs_fill", Configs.HIGHLIGHT_COLOR_UNFILLED)
         );
 
-        int columns = width < 360 ? 2 : Math.min(4, Math.max(2, width / 130));
-        int rows = (int)Math.ceil(states.size() / (double)columns);
-        int cellW = Math.max(72, width / columns);
-        int cellH = Math.max(72, (height - 34) / Math.max(1, rows));
-        int originY = y + 30;
+        // Shallow stacked panels use one row. Larger panels have room for labels and a 3x3 grid.
+        int columns = height < 90 ? states.size() : 3;
+        int rows = Math.ceilDiv(states.size(), columns);
+        int cellW = width / columns;
+        int cellH = height / rows;
+        boolean labels = cellH >= 40 && cellW >= 54;
+        int modelHeight = cellH - (labels ? 18 : 0);
         for (int i = 0; i < states.size(); i++) {
             StatePreview state = states.get(i);
             int col = i % columns;
             int row = i / columns;
             int cx = x + col * cellW + cellW / 2;
-            int cy = originY + row * cellH + Math.max(30, cellH / 2);
-            float size = Math.min(cellW, cellH) * 0.30f;
+            int cy = y + row * cellH + modelHeight / 2;
+            float size = Math.min(cellW, modelHeight) * 0.34f;
             boolean manual = state.key.startsWith("manual_");
             addHighlightModelCommands(rawCommands, cx, cy, size, state.color.getColor(), Configs.RENDER_STATE_GLASS.getBooleanValue(), Configs.RENDER_STATE_TOP_PLATE.getBooleanValue(), manual, state.key);
-            rawCommands.add(new PreviewLabelCommand(translateOrFallback("litematica_container_filler.gui.label.render_state." + state.key, state.key), cx, cy + Math.round(size * 0.86f) + 12, cellW));
+            if (labels) {
+                String label = translateOrFallback("litematica_container_filler.gui.label.render_state." + state.key, state.key);
+                rawCommands.add(new PreviewLabelCommand(label, cx, y + (row + 1) * cellH - 15, cellW));
+            }
         }
 
         return compactPreviewCommands(rawCommands);
@@ -888,28 +936,23 @@ public class GuiRenderEditor extends GuiBase {
             return;
         }
 
-        int columns = Math.min(markers.size(), width < 330 ? 1 : 3);
-        int rows = (int)Math.ceil(markers.size() / (double)columns);
+        int columns = width < 330 && height >= 80 * markers.size() ? 1 : markers.size();
         int cellW = width / columns;
-        int availableH = Math.max(72, height - 36);
-        int cellH = Math.max(76, availableH / Math.max(1, rows));
-        int originY = y + 30;
+        int cellH = height / Math.ceilDiv(markers.size(), columns);
+        boolean labels = cellH >= 44;
         for (int i = 0; i < markers.size(); i++) {
             MarkerPreview marker = markers.get(i);
-            int col = i % columns;
-            int row = i / columns;
-            int cx = x + col * cellW + cellW / 2;
-            int cellTop = originY + row * cellH;
-            int cellBottom = Math.min(y + height - 4, cellTop + cellH);
-            int labelY = Math.max(cellTop + 54, cellBottom - 19);
-            int modelTop = cellTop + 4;
-            int modelBottom = Math.max(modelTop + 32, labelY - 5);
-            int cy = (modelTop + modelBottom) / 2;
+            int cx = x + (i % columns) * cellW + cellW / 2;
+            int top = y + (i / columns) * cellH;
+            int modelHeight = cellH - (labels ? 18 : 0);
+            int cy = top + modelHeight / 2;
             float scale = (float)Configs.TASK_OVERLAY_SCALE.getDoubleValue();
-            float maxSize = Math.min(cellW * 0.38f, (modelBottom - modelTop) * 0.64f);
-            float size = clampFloat(maxSize * scale, 16.0f, Math.max(18.0f, maxSize));
+            float maxSize = Math.min(cellW * 0.38f, modelHeight * 0.64f);
+            float size = Math.min(maxSize, Math.max(10.0f, maxSize * scale));
             drawMarkerModel(context, cx, cy, size, time, marker.kind);
-            drawPreviewLabel(context, tr("litematica_container_filler.gui.label." + marker.key), cx, labelY, cellW);
+            if (labels) {
+                drawPreviewLabel(context, tr("litematica_container_filler.gui.label." + marker.key), cx, top + cellH - 15, cellW);
+            }
         }
     }
 
@@ -1567,8 +1610,8 @@ public class GuiRenderEditor extends GuiBase {
     }
 
     private void drawPreviewLabel(GuiContext context, String label, int cx, int y, int cellWidth) {
-        String clipped = fit(label, Math.max(10, cellWidth / 7));
-        int labelWidth = Math.min(cellWidth - 12, Math.max(42, clipped.length() * 6 + 12));
+        String clipped = fitToWidth(label, cellWidth - 16);
+        int labelWidth = this.getStringWidth(clipped) + 12;
         int x = cx - labelWidth / 2;
         drawSoftRect(context, x, y - 3, labelWidth, 18, 0xDD1D242E);
         drawString(context, clipped, x + 6, y + 2, MUTED);
@@ -1735,7 +1778,11 @@ public class GuiRenderEditor extends GuiBase {
     private record ControlRect(int x, int y, int width) {
     }
 
-    private record ControlLayout(int x, int y, int width, int rowHeight, int rows, int gap) {
+    private record ControlLayout(int x, int y, int width, int rowHeight, int rows, int gap, int columns) {
+        int capacity() {
+            return rows * columns;
+        }
+
         ControlRect rectFor(int index) {
             int column = index / this.rows;
             int row = index % this.rows;

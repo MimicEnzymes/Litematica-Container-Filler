@@ -2,6 +2,7 @@ package com.mimicenzymes.litematicafiller;
 
 import com.mimicenzymes.litematicafiller.config.Configs;
 import com.mimicenzymes.litematicafiller.gui.GuiConfigs;
+import com.mimicenzymes.litematicafiller.materials.MaterialListReplacementRefresh;
 import com.mimicenzymes.litematicafiller.core.*;
 import com.mimicenzymes.litematicafiller.network.ClickPacketRateLimiter;
 import com.mimicenzymes.litematicafiller.network.ServuxSyncHandler;
@@ -52,6 +53,9 @@ public class LitematicafillerClient implements ClientModInitializer {
                 return;
             }
 
+            if (client.screen instanceof MaterialListReplacementRefresh list) {
+                list.lcf$tickMaterialList();
+            }
             handleFillStateProtection(client);
 
             if (client.level != null) {

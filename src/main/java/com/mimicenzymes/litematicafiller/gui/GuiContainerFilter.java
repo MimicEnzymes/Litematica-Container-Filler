@@ -6,14 +6,16 @@ import fi.dy.masa.malilib.gui.GuiBase;
 import fi.dy.masa.malilib.gui.button.ButtonBase;
 import fi.dy.masa.malilib.gui.button.ButtonGeneric;
 import fi.dy.masa.malilib.gui.button.IButtonActionListener;
-import fi.dy.masa.malilib.util.StringUtils;
-import net.minecraft.world.level.block.Block;
 import fi.dy.masa.malilib.render.GuiContext;
+import fi.dy.masa.malilib.util.StringUtils;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
 import org.joml.Matrix3x2fStack;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -56,6 +58,7 @@ public class GuiContainerFilter extends GuiBase {
     public GuiContainerFilter(Screen parent) {
         this.parent = parent;
         this.setParent(parent);
+        this.useTitleHierarchy = false;
         this.title = StringUtils.translate("litematica_container_filler.gui.title.container_filter_picker");
     }
 
@@ -65,13 +68,17 @@ public class GuiContainerFilter extends GuiBase {
     }
 
     @Override
-    public boolean shouldCloseOnEsc() {
-        return true;
+    public boolean onKeyTyped(KeyEvent input) {
+        if (input.key() == GLFW.GLFW_KEY_ESCAPE) {
+            this.onClose();
+            return true;
+        }
+        return super.onKeyTyped(input);
     }
 
     @Override
     public void onClose() {
-        GuiBase.openGui(this.getParent());
+        GuiConfigs.returnToParent(this, this.parent);
     }
 
     @Override
@@ -109,7 +116,7 @@ public class GuiContainerFilter extends GuiBase {
         });
 
         ButtonGeneric back = new ButtonGeneric(footer.backX, footer.y, footer.backW, 20, "");
-        this.addButton(back, (button, mouseButton) -> GuiBase.openGui(parent));
+        this.addButton(back, (button, mouseButton) -> this.onClose());
     }
 
     @Override
