@@ -41,8 +41,8 @@ public class GuiRenderEditor extends GuiBase {
     private static final int TEXT = 0xFFE8EAED;
     private static final int MUTED = 0xFFBDC1C6;
     private static final int MUTED_SOFT = 0xFF8E98A4;
-    private static final int WARNING = 0xFFFDD663;
-    private static final int RENDER_WARNING_HEIGHT = 38;
+    private static final int ROW_HEIGHT = 24;
+    private static final int TRACK_WIDTH = 10;
     private static final float TOP_PLATE_MIN_INSET = 0.02f;
     private static final float TOP_PLATE_BOTTOM_OFFSET = 0.035f;
     private static final float TOP_PLATE_TOP_OFFSET = 0.095f;
@@ -52,9 +52,13 @@ public class GuiRenderEditor extends GuiBase {
 
     private final Screen parent;
     private EditorTab tab = EditorTab.HIGHLIGHTS;
-    private int page;
-    private int pageCount;
+    private int firstRow;
+    private int anchorRow;
+    private double wheelRemainder;
+    private int thumbGrab = -1;
+    private EditorLayout layout;
     private ControlLayout controlLayout;
+    private List<ControlSpec> controls = List.of();
     private List<ControlSpec> visibleControls = List.of();
     private float previewYaw = -28.0f;
     private float previewPitch = 18.0f;
@@ -86,38 +90,87 @@ public class GuiRenderEditor extends GuiBase {
     @Override
     public void initGui() {
         super.initGui();
-        this.clearButtons();
-        this.colorInputs.clear();
-
-        addTabControls();
+        thumbGrab = -1;
+        draggingPreview = draggingHudPosition = false;
+        layout = getEditorLayout();
+        controls = getControlsForTab();
+        controlLayout = getControlLayout(controls.size());
+        // Keep the same anchor across intermediate resize events, even when all rows fit.
+        firstRow = clamp(anchorRow, 0, maxScroll());
+        rebuildVisibleRows();
     }
 
-    private void addTabControls() {
-        List<ControlSpec> controls = getControlsForTab();
-        controlLayout = getControlLayout(controls.size());
-        int capacity = controlLayout.capacity();
-        pageCount = Math.max(1, Math.ceilDiv(controls.size(), capacity));
-        page = clamp(page, 0, pageCount - 1);
-        int first = page * capacity;
-        visibleControls = controls.subList(first, Math.min(first + capacity, controls.size()));
+    private int maxScroll() {
+        return controls.size() - controlLayout.rows;
+    }
+
+    private void rebuildVisibleRows() {
+        ColorInputBinding focused = getFocusedColorInput();
+        String draft = focused == null ? null : focused.field.getTextWrapper();
+        this.clearButtons();
+        this.colorInputs.clear();
+        visibleControls = controls.subList(firstRow, firstRow + controlLayout.rows);
         for (int i = 0; i < visibleControls.size(); i++) {
             visibleControls.get(i).addButtons.accept(controlLayout.rectFor(i));
         }
-        if (pageCount > 1) {
-            Rect panel = getEditorLayout().controlsPanel;
+        if (focused != null) {
+            ColorInputBinding retained = findColorInput(focused.config);
+            if (retained != null) {
+                retained.field.setTextWrapper(draft);
+                retained.field.setFocusedWrapper(true);
+            }
+        }
+        if (maxScroll() > 0) {
+            Rect panel = layout.controlsPanel;
             int right = panel.x + panel.width - 10;
-            ButtonGeneric previous = new ButtonGeneric(right - 80, panel.y + 6, 20, 20, "<");
+            ButtonGeneric previous = new ButtonGeneric(right - 102, panel.y + 6, 20, 20, "<");
             ButtonGeneric next = new ButtonGeneric(right - 20, panel.y + 6, 20, 20, ">");
-            previous.setEnabled(page > 0);
-            next.setEnabled(page + 1 < pageCount);
-            this.addButton(previous, (button, mouseButton) -> changePage(-1));
-            this.addButton(next, (button, mouseButton) -> changePage(1));
+            previous.setEnabled(firstRow > 0);
+            next.setEnabled(firstRow < maxScroll());
+            this.addButton(previous, (button, mouseButton) -> scrollTo(firstRow - controlLayout.rows));
+            this.addButton(next, (button, mouseButton) -> scrollTo(firstRow + controlLayout.rows));
         }
     }
 
-    private void changePage(int delta) {
-        page += delta;
-        this.initGui();
+    private void scrollTo(int row) {
+        int next = clamp(row, 0, maxScroll());
+        anchorRow = next;
+        if (next == firstRow) return;
+        firstRow = next;
+        rebuildVisibleRows();
+    }
+
+    @Override
+    public boolean onMouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+        if (layout == null || !layout.controlsPanel.contains(mouseX, mouseY) || verticalAmount == 0 || maxScroll() == 0) {
+            return super.onMouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
+        }
+        if (thumbGrab >= 0 || draggingPreview || draggingHudPosition) return true;
+        // Keep fractional trackpad events but never carry them into a direction change.
+        if (wheelRemainder * verticalAmount < 0) wheelRemainder = 0;
+        wheelRemainder += verticalAmount;
+        int rows = (int)wheelRemainder;
+        wheelRemainder -= rows;
+        if (rows != 0) scrollTo(firstRow - rows);
+        return true;
+    }
+
+    private Rect scrollTrack() {
+        int right = layout.controlsPanel.x + layout.controlsPanel.width;
+        return new Rect(right - TRACK_WIDTH - 3, controlLayout.y, TRACK_WIDTH, controlLayout.rows * ROW_HEIGHT - 4);
+    }
+
+    private Rect scrollThumb(Rect track) {
+        int height = Math.max(10, track.height * controlLayout.rows / controls.size());
+        int travel = track.height - height;
+        int top = Math.round((float)firstRow * travel / maxScroll());
+        return new Rect(track.x, track.y + top, track.width, height);
+    }
+
+    private void dragScroll(double mouseY) {
+        Rect track = scrollTrack();
+        int travel = track.height - scrollThumb(track).height;
+        scrollTo((int)Math.round((mouseY - track.y - thumbGrab) * maxScroll() / travel));
     }
 
     private List<ControlSpec> getControlsForTab() {
@@ -256,8 +309,8 @@ public class GuiRenderEditor extends GuiBase {
     }
 
     private int addStepper(int x, int y, int width, ConfigInteger config, int step) {
-        int resetW = Math.min(54, Math.max(44, width / 4));
-        int valueW = Math.max(70, width - resetW - 86);
+        int resetW = clamp(width / 5, 40, 52);
+        int valueW = width - resetW - 60;
         this.addButton(new ButtonGeneric(x, y, 24, 20, ""), (button, mouseButton) -> {
             config.setIntegerValue(config.getIntegerValue() - step);
             Configs.saveToFile();
@@ -280,8 +333,8 @@ public class GuiRenderEditor extends GuiBase {
     }
 
     private int addStepper(int x, int y, int width, ConfigDouble config, double step) {
-        int resetW = Math.min(54, Math.max(44, width / 4));
-        int valueW = Math.max(70, width - resetW - 86);
+        int resetW = clamp(width / 5, 40, 52);
+        int valueW = width - resetW - 60;
         this.addButton(new ButtonGeneric(x, y, 24, 20, ""), (button, mouseButton) -> {
             config.setDoubleValue(config.getDoubleValue() - step);
             Configs.saveToFile();
@@ -306,7 +359,7 @@ public class GuiRenderEditor extends GuiBase {
     private int addColorControl(int x, int y, int width, ConfigColor config) {
         ColorControlLayout layout = getColorControlLayout(x, y, width);
         this.addButton(new ButtonGeneric(layout.swatchX, y, layout.swatchW, 20, ""), (button, mouseButton) -> openColorEditor(config));
-        GuiTextFieldGeneric field = new GuiTextFieldGeneric(layout.valueX + 3, y + 2, Math.max(24, layout.valueW - 6), 16, this.textRenderer);
+        GuiTextFieldGeneric field = new GuiTextFieldGeneric(layout.valueX + 5, y + 6, Math.max(24, layout.valueW - 10), 12, this.textRenderer);
         field.setTextWrapper(config.getStringValue());
         field.setMaxLengthWrapper(10);
         field.setDrawsBackground(false);
@@ -335,20 +388,24 @@ public class GuiRenderEditor extends GuiBase {
 
     @Override
     protected void drawScreenBackground(GuiContext GuiContext, int mouseX, int mouseY) {
-        drawGradient(GuiContext, 0, 0, this.getScreenWidth(), this.getScreenHeight(), BACKGROUND_TOP, BACKGROUND_BOTTOM);
-        GuiContext.fill(0, 0, this.getScreenWidth(), 68, APP_BAR);
-        GuiContext.fill(0, 67, this.getScreenWidth(), 68, OUTLINE);
-        GuiContext.fill(0, 68, this.getScreenWidth(), 100, 0x26000000);
+        drawGradient(GuiContext, 0, 0, getScreenWidth(), getScreenHeight(), BACKGROUND_TOP, BACKGROUND_BOTTOM);
     }
 
     @Override
-    protected void drawTitle(GuiContext GuiContext, int mouseX, int mouseY, float partialTicks) {
+    protected void drawTitle(GuiContext context, int mouseX, int mouseY, float partialTicks) {
     }
 
     @Override
     public boolean onMouseClicked(Click click, boolean doubleClick) {
         double mouseX = click.x();
         double mouseY = click.y();
+        if (maxScroll() > 0 && click.button() == 0 && scrollTrack().contains(mouseX, mouseY)) {
+            Rect thumb = scrollThumb(scrollTrack());
+            thumbGrab = thumb.contains(mouseX, mouseY) ? (int)mouseY - thumb.y : thumb.height / 2;
+            wheelRemainder = 0;
+            dragScroll(mouseY);
+            return true;
+        }
         if (handleColorInputClick(click, doubleClick)) {
             return true;
         }
@@ -409,6 +466,11 @@ public class GuiRenderEditor extends GuiBase {
 
     @Override
     public boolean onMouseReleased(Click click) {
+        if (thumbGrab >= 0) {
+            dragScroll(click.y());
+            thumbGrab = -1;
+            return true;
+        }
         if (this.draggingPreview || this.draggingHudPosition) {
             this.draggingPreview = false;
             this.draggingHudPosition = false;
@@ -419,58 +481,29 @@ public class GuiRenderEditor extends GuiBase {
     }
 
     @Override
-    protected void drawContents(GuiContext GuiContext, int mouseX, int mouseY, float partialTicks) {
+    protected void drawContents(GuiContext context, int mouseX, int mouseY, float partialTicks) {
+        if (thumbGrab >= 0) dragScroll(mouseY);
         updateDrag(mouseX, mouseY);
-        drawMaterialTitle(GuiContext);
-        drawRenderWarningTopRight(GuiContext);
-
-        EditorLayout layout = getEditorLayout();
-
-        drawCard(GuiContext, layout.previewPanel.x, layout.previewPanel.y, layout.previewPanel.width, layout.previewPanel.height);
-        drawCard(GuiContext, layout.controlsPanel.x, layout.controlsPanel.y, layout.controlsPanel.width, layout.controlsPanel.height);
-        drawSectionHeader(GuiContext, tr("litematica_container_filler.gui.label.render_editor_preview"), layout.previewPanel.x + 16, layout.previewPanel.y + 12);
-        drawSectionHeader(GuiContext, tr("litematica_container_filler.gui.label.render_editor_settings"), layout.controlsPanel.x + 16, layout.controlsPanel.y + 12);
-        if (layout.controlsPanel.height >= 84) {
-            drawTabDescription(GuiContext, layout.controlsPanel.x + 16, layout.controlsPanel.y + 31, layout.controlsPanel.width - 32);
+        drawChrome(context, mouseX, mouseY);
+        Rect left = layout.previewPanel;
+        Rect right = layout.controlsPanel;
+        Rect preview = layout.preview;
+        if (preview.height > 0) {
+            drawCard(context, left.x, left.y, left.width, left.height);
+            if (preview.y - left.y >= 30) {
+                drawSectionHeader(context, tr("litematica_container_filler.gui.label.render_editor_preview"), left.x + 13, left.y + 11);
+            }
+            drawPreview(context, preview.x, preview.y, preview.width, preview.height, partialTicks);
         }
-        drawPreview(GuiContext, layout.preview.x, layout.preview.y, layout.preview.width, layout.preview.height, partialTicks);
-        super.drawContents(GuiContext, mouseX, mouseY, partialTicks);
-        drawTabButtonOverlay(GuiContext, mouseX, mouseY);
-        drawBackButtonOverlay(GuiContext, mouseX, mouseY);
-        drawTabControlsOverlay(GuiContext, mouseX, mouseY);
-    }
-
-    private void drawTabDescription(GuiContext context, int x, int y, int width) {
-        String key = "litematica_container_filler.gui.label.render_editor." + this.tab.key + ".desc";
-        int bottom = y + 22;
-        for (String line : wrap(tr(key), Math.max(18, width / 6))) {
-            if (y >= bottom) break;
-            drawString(context, line, x, y, MUTED);
-            y += 11;
+        drawCard(context, right.x, right.y, right.width, right.height);
+        String title = tr("litematica_container_filler.gui.label.render_editor_settings");
+        drawSectionHeader(context, fitToWidth(title, right.width - 131), right.x + 12, right.y + 11);
+        if (controlLayout.y - right.y > 40) {
+            String desc = tr("litematica_container_filler.gui.label.render_editor." + tab.key + ".desc");
+            drawString(context, fitToWidth(desc, right.width - 26), right.x + 12, right.y + 32, MUTED);
         }
-    }
-
-    private void drawRenderWarning(GuiContext context, int x, int y, int width) {
-        if (width < 160 || y < 4) return;
-
-        drawRoundedOutline(context, x, y, width, RENDER_WARNING_HEIGHT, 6, 0x88FDD663, 0xDD1D242E);
-        drawString(context, tr("litematica_container_filler.gui.label.render_editor.warning.title"), x + 10, y + 7, WARNING);
-        int textY = y + 19;
-        int maxChars = Math.max(18, (width - 20) / 6);
-        for (String line : wrap(tr("litematica_container_filler.gui.label.render_editor.warning.body"), maxChars)) {
-            if (textY > y + 30) break;
-            drawString(context, line, x + 10, textY, MUTED);
-            textY += 10;
-        }
-    }
-
-    private void drawRenderWarningTopRight(GuiContext context) {
-        int screenW = this.getScreenWidth();
-        int width = Math.min(680, screenW - 520);
-        if (width < 260) return;
-
-        int rightMargin = clamp(screenW / 80, 14, 24);
-        drawRenderWarning(context, screenW - rightMargin - width, 12, width);
+        super.drawContents(context, mouseX, mouseY, partialTicks);
+        drawTabControlsOverlay(context, mouseX, mouseY);
     }
 
     private void updateDrag(int mouseX, int mouseY) {
@@ -488,9 +521,31 @@ public class GuiRenderEditor extends GuiBase {
         this.lastDragY = mouseY;
     }
 
-    private void drawMaterialTitle(GuiContext context) {
-        drawString(context, this.title, 24, 17, TEXT);
-        drawString(context, tr("litematica_container_filler.gui.label.render_editor"), 168, 18, MUTED);
+    private void drawChrome(GuiContext context, int mouseX, int mouseY) {
+        Rect header = layout.header;
+        Rect back = layout.back;
+        context.fill(header.x, header.y, header.x + header.width, header.y + header.height, APP_BAR);
+        context.fill(header.x, header.y + header.height - 1, header.x + header.width, header.y + header.height, OUTLINE);
+        if (header.height >= 48) {
+            int x = header.x + 10;
+            drawString(context, fitToWidth(title, back.x - x - 10), x, header.y + 10, TEXT);
+            int textX = x + getStringWidth(title) + 20;
+            String description = tr("litematica_container_filler.gui.label.render_editor");
+            if (textX + getStringWidth(description) + 12 < back.x) {
+                drawString(context, description, textX, header.y + 10, MUTED_SOFT);
+            }
+        }
+        drawMaterialButton(context, back.x, back.y, back.width, back.height,
+                fitToWidth(tr("litematica_container_filler.gui.button.back"), back.width - 14), back.contains(mouseX, mouseY), true);
+        for (EditorTab value : EditorTab.values()) {
+            Rect rect = tabRect(value);
+            boolean selected = value == tab;
+            boolean hovered = rect.contains(mouseX, mouseY);
+            if (selected || hovered) drawSoftRect(context, rect.x, rect.y, rect.width, rect.height, selected ? PRIMARY_CONTAINER : SURFACE_CONTAINER_HIGH);
+            String label = tr("litematica_container_filler.gui.button.render_editor." + value.key);
+            drawString(context, fitToWidth(label, rect.width - 14), rect.x + 7, rect.y + 6, selected ? TEXT : hovered ? PRIMARY : MUTED);
+            if (selected) context.fill(rect.x, rect.y + 18, rect.x + rect.width, rect.y + 20, PRIMARY);
+        }
     }
 
     private void drawSectionHeader(GuiContext context, String label, int x, int y) {
@@ -499,59 +554,38 @@ public class GuiRenderEditor extends GuiBase {
         context.fill(x + 29, y + 13, x + 44, y + 15, PRIMARY_CONTAINER);
     }
 
-    private void drawTabButtonOverlay(GuiContext context, int mouseX, int mouseY) {
-        int x = 18;
-        int y = 46;
-        for (EditorTab value : EditorTab.values()) {
-            boolean selected = value == this.tab;
-            boolean hovered = mouseX >= x && mouseX < x + 86 && mouseY >= y && mouseY < y + 20;
-            if (hovered) drawSoftRect(context, x, y, 86, 20, 0x55303A46);
-            int text = selected ? TEXT : hovered ? PRIMARY : MUTED;
-            drawString(context, tr("litematica_container_filler.gui.button.render_editor." + value.key), x + 10, y + 6, text);
-            if (selected) context.fill(x + 10, y + 18, x + 76, y + 20, PRIMARY);
-            x += 90;
-        }
-    }
-
-    private void drawBackButtonOverlay(GuiContext context, int mouseX, int mouseY) {
-        int x = this.getScreenWidth() - 106;
-        int y = this.getScreenHeight() - 30;
-        boolean hovered = mouseX >= x && mouseX < x + 80 && mouseY >= y && mouseY < y + 20;
-        drawMaterialButton(context, x, y, 80, 20, tr("litematica_container_filler.gui.button.back"), hovered, true);
+    private Rect tabRect(EditorTab value) {
+        Rect header = layout.header;
+        int room = header.height >= 48 ? header.width : layout.back.x - header.x - 4;
+        int stride = Math.min(90, (room - 4) / EditorTab.values().length);
+        return new Rect(header.x + 4 + value.ordinal() * stride, header.y + header.height - 21, stride - 3, 20);
     }
 
     private boolean handleChromeClick(double mouseX, double mouseY) {
-        int x = 18;
-        int y = 46;
         for (EditorTab value : EditorTab.values()) {
-            if (isPointInside(mouseX, mouseY, x, y, 86, 20)) {
-                if (value != this.tab) {
-                    this.tab = value;
-                    this.page = 0;
-                    this.initGui();
+            if (tabRect(value).contains(mouseX, mouseY)) {
+                if (value != tab) {
+                    tab = value;
+                    anchorRow = 0;
+                    wheelRemainder = 0;
+                    initGui();
                 }
                 return true;
             }
-            x += 90;
         }
-
-        int backX = this.getScreenWidth() - 106;
-        int backY = this.getScreenHeight() - 30;
-        if (isPointInside(mouseX, mouseY, backX, backY, 80, 20)) {
-            this.close();
-            return true;
-        }
-
-        return false;
+        if (!layout.back.contains(mouseX, mouseY)) return false;
+        this.close();
+        return true;
     }
 
     private boolean handleColorInputClick(Click click, boolean doubleClick) {
         boolean clickedInput = false;
         for (ColorInputBinding input : this.colorInputs) {
+            boolean wasFocused = input.field.isFocusedWrapper();
             boolean handled = input.field.mouseClickedWrapper(click, doubleClick);
             if (handled || input.field.isFocusedWrapper()) {
                 clickedInput = true;
-            } else {
+            } else if (wasFocused) {
                 finishColorInput(input, false);
             }
         }
@@ -577,13 +611,13 @@ public class GuiRenderEditor extends GuiBase {
     }
 
     private void applyColorInput(ColorInputBinding input) {
-        String value = normalizeColorInput(input.field.getTextWrapper());
+        String value = input.field.getTextWrapper();
         if (!isCompleteColorInput(value)) {
             return;
         }
 
         try {
-            input.config.setValueFromString(value);
+            input.config.setValueFromString(normalizeColorInput(value));
             Configs.saveToFile();
             this.cachedHighlightPreviewKey = Long.MIN_VALUE;
         } catch (RuntimeException ignored) {
@@ -592,7 +626,7 @@ public class GuiRenderEditor extends GuiBase {
 
     private void finishColorInput(ColorInputBinding input, boolean clearFocus) {
         applyColorInput(input);
-        if (!isCompleteColorInput(normalizeColorInput(input.field.getTextWrapper()))) {
+        if (!isCompleteColorInput(input.field.getTextWrapper())) {
             input.field.setTextWrapper(input.config.getStringValue());
         }
         if (clearFocus) {
@@ -601,62 +635,43 @@ public class GuiRenderEditor extends GuiBase {
     }
 
     private static boolean isPotentialColorInput(String value) {
-        if (value == null || value.length() > 10) {
-            return false;
-        }
-        String normalized = value.trim();
-        if (normalized.isEmpty() || "0".equals(normalized) || "0x".equalsIgnoreCase(normalized)) {
-            return true;
-        }
-        if (normalized.startsWith("0x") || normalized.startsWith("0X")) {
-            normalized = normalized.substring(2);
-        }
-        if (normalized.length() > 8) {
-            return false;
-        }
-        for (int i = 0; i < normalized.length(); i++) {
-            if (Character.digit(normalized.charAt(i), 16) < 0) {
-                return false;
-            }
+        if (value == null || value.length() > 10) return false;
+        String digits = colorDigits(value);
+        if (digits.length() > 8) return false;
+        for (int i = 0; i < digits.length(); i++) {
+            if (Character.digit(digits.charAt(i), 16) < 0) return false;
         }
         return true;
+    }
+
+    private static String colorDigits(String value) {
+        String text = value == null ? "" : value.trim();
+        if (text.startsWith("#")) return text.substring(1);
+        if (text.startsWith("0x") || text.startsWith("0X")) return text.substring(2);
+        return text;
     }
 
     private static String normalizeColorInput(String value) {
-        String normalized = value == null ? "" : value.trim();
-        if (normalized.startsWith("0x") || normalized.startsWith("0X")) {
-            normalized = normalized.substring(2);
-        }
-        return "0x" + normalized.toUpperCase(java.util.Locale.ROOT);
+        return "0x" + colorDigits(value).toUpperCase(java.util.Locale.ROOT);
     }
 
     private static boolean isCompleteColorInput(String value) {
-        String normalized = value == null ? "" : value.trim();
-        if (normalized.startsWith("0x") || normalized.startsWith("0X")) {
-            normalized = normalized.substring(2);
-        }
-        if (normalized.length() != 8) {
-            return false;
-        }
-        for (int i = 0; i < normalized.length(); i++) {
-            if (Character.digit(normalized.charAt(i), 16) < 0) {
-                return false;
-            }
-        }
-        return true;
+        return isPotentialColorInput(value) && colorDigits(value).length() == 8;
     }
 
     private void drawTabControlsOverlay(GuiContext context, int mouseX, int mouseY) {
-        if (pageCount > 1) {
-            Rect panel = getEditorLayout().controlsPanel;
-            String label = (page + 1) + "/" + pageCount;
-            int center = panel.x + panel.width - 50;
+        if (maxScroll() > 0) {
+            Rect panel = layout.controlsPanel;
+            int right = panel.x + panel.width - 10;
             int top = panel.y + 6;
-            drawMaterialButton(context, center - 40, top, 20, 20, "<",
-                    page > 0 && isHover(mouseX, mouseY, center - 40, top, 20, 20), page > 0);
-            drawMaterialButton(context, center + 20, top, 20, 20, ">",
-                    page + 1 < pageCount && isHover(mouseX, mouseY, center + 20, top, 20, 20), page + 1 < pageCount);
-            drawString(context, label, center - this.getStringWidth(label) / 2, panel.y + 12, MUTED);
+            drawMaterialButton(context, right - 102, top, 20, 20, "<", firstRow > 0 && isHover(mouseX, mouseY, right - 102, top, 20, 20), firstRow > 0);
+            drawMaterialButton(context, right - 20, top, 20, 20, ">", firstRow < maxScroll() && isHover(mouseX, mouseY, right - 20, top, 20, 20), firstRow < maxScroll());
+            String range = (firstRow + 1) + "-" + (firstRow + controlLayout.rows) + "/" + controls.size();
+            drawString(context, range, right - 51 - getStringWidth(range) / 2, top + 6, MUTED);
+            Rect track = scrollTrack();
+            Rect thumb = scrollThumb(track);
+            drawSoftRect(context, track.x + 3, track.y, 4, track.height, OUTLINE);
+            drawSoftRect(context, thumb.x + 2, thumb.y, 6, thumb.height, thumbGrab >= 0 || track.contains(mouseX, mouseY) ? TEXT : PRIMARY);
         }
         for (int i = 0; i < visibleControls.size(); i++) {
             ControlRect rect = controlLayout.rectFor(i);
@@ -671,25 +686,15 @@ public class GuiRenderEditor extends GuiBase {
         }
     }
 
-    private int drawBooleanOverlay(GuiContext context, int mouseX, int mouseY, int x, int y, int width, ConfigBoolean config) {
-        return drawButtonOverlay(context, mouseX, mouseY, x, y, width, booleanLabel(config));
-    }
-
     private int drawButtonOverlay(GuiContext context, int mouseX, int mouseY, int x, int y, int width, String label) {
         boolean hovered = mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + 20;
-        int space = width - 12;
-        int split = label.lastIndexOf(": ");
-        if (split > 0 && this.getStringWidth(label) > space) {
-            String value = label.substring(split);
-            label = fitToWidth(label.substring(0, split), space - this.getStringWidth(value)) + value;
-        }
-        drawMaterialButton(context, x, y, width, 20, fitToWidth(label, space), hovered, false);
+        drawMaterialButton(context, x, y, width, 20, label, hovered, false);
         return y + 24;
     }
 
     private int drawStepperOverlay(GuiContext context, int mouseX, int mouseY, int x, int y, int width, String label) {
-        int resetW = Math.min(54, Math.max(44, width / 4));
-        int valueW = Math.max(70, width - resetW - 86);
+        int resetW = clamp(width / 5, 40, 52);
+        int valueW = width - resetW - 60;
         drawButtonOverlay(context, mouseX, mouseY, x, y, 24, "-");
         drawButtonOverlay(context, mouseX, mouseY, x + 28, y, valueW, label);
         drawButtonOverlay(context, mouseX, mouseY, x + 32 + valueW, y, 24, "+");
@@ -699,7 +704,9 @@ public class GuiRenderEditor extends GuiBase {
 
     private int drawColorOverlay(GuiContext context, int mouseX, int mouseY, int x, int y, int width, String label, ConfigColor config) {
         ColorControlLayout layout = getColorControlLayout(x, y, width);
-        int color = config != null ? config.getColor().toVanillaArgb() : 0xFFFFFFFF;
+        String name = fitToWidth(tr(config.getName()), layout.swatchX - x - 8);
+        drawString(context, name, x + 3, y + 6, MUTED);
+        int color = config.getColor().toVanillaArgb();
         drawMaterialButton(context, layout.swatchX, y, layout.swatchW, 20, "", isHover(mouseX, mouseY, layout.swatchX, y, layout.swatchW, 20), false);
         drawRoundedRect(context, layout.swatchX + 5, y + 4, layout.swatchW - 10, 12, 4, color);
         ColorInputBinding input = findColorInput(config);
@@ -716,70 +723,53 @@ public class GuiRenderEditor extends GuiBase {
     }
 
     private EditorLayout getEditorLayout() {
-        int screenW = this.getScreenWidth();
-        int screenH = this.getScreenHeight();
-        int top = screenH < 360 ? 72 : 82;
-        int bottomReserve = screenH < 360 ? 34 : 42;
-        int height = Math.max(96, screenH - top - bottomReserve);
-        int gap = clamp(screenW / 80, 8, 14);
-        int sideMargin = clamp(screenW / 48, 10, 18);
-        boolean stacked = screenW < 560 || (screenW < 900 && screenH > screenW * 0.78D);
-
-        if (stacked) {
-            int panelW = Math.max(180, screenW - sideMargin * 2);
-            int minPreviewH = Math.min(128, Math.max(72, height / 3));
-            int previewH = clamp((int)(height * 0.42D), minPreviewH, Math.max(minPreviewH, height - 92));
-            previewH = Math.min(previewH, height - gap - 58);
-            int controlsH = height - previewH - gap;
-            Rect previewPanel = new Rect(sideMargin, top, panelW, previewH);
-            Rect controlsPanel = new Rect(sideMargin, top + previewH + gap, panelW, controlsH);
-            return new EditorLayout(
-                    previewPanel,
-                    controlsPanel,
-                    new Rect(previewPanel.x + 14, previewPanel.y + 34, previewPanel.width - 28, previewPanel.height - 48)
-            );
+        int screenW = getScreenWidth(), screenH = getScreenHeight();
+        int margin = clamp(Math.min(screenW, screenH) / 32, 6, 16);
+        int width = Math.min(1020, screenW - 2 * margin);
+        int height = Math.min(636, screenH - 2 * margin);
+        int x = (screenW - width) / 2, y = (screenH - height) / 2;
+        int gap = clamp(width / 64, 6, 14);
+        int headerH = height < 285 ? 28 : 52;
+        Rect header = new Rect(x, y, width, headerH);
+        Rect back = new Rect(x + width - 65, y + 4, 60, 20);
+        int top = y + headerH + gap;
+        int body = height - headerH - gap;
+        Rect previewPanel, controlsPanel;
+        if (width >= 520) {
+            int controlsW = clamp((width - gap) / 2, 276, 460);
+            int previewW = width - gap - controlsW;
+            previewPanel = new Rect(x, top, previewW, body);
+            controlsPanel = new Rect(x + previewW + gap, top, controlsW, body);
+        } else {
+            int previewH = body < 122 ? 0 : Math.min(235, Math.max(64, body * 2 / 5));
+            int offset = previewH == 0 ? 0 : previewH + gap;
+            previewPanel = new Rect(x, top, width, previewH);
+            controlsPanel = new Rect(x, top + offset, width, body - offset);
         }
-
-        int availableW = screenW - sideMargin * 2 - gap;
-        int minControlsW = screenW < 960 ? 270 : 320;
-        int previewW = clamp((int)(availableW * 0.48D), 220, Math.max(220, availableW - minControlsW));
-        int controlsW = availableW - previewW - gap;
-        if (controlsW < minControlsW) {
-            controlsW = minControlsW;
-            previewW = availableW - controlsW - gap;
-        }
-
-        Rect previewPanel = new Rect(sideMargin + 4, top, previewW, height);
-        Rect controlsPanel = new Rect(previewPanel.x + previewW + gap, top, controlsW, height);
-        return new EditorLayout(
-                previewPanel,
-                controlsPanel,
-                new Rect(previewPanel.x + 14, previewPanel.y + 34, previewPanel.width - 28, previewPanel.height - 48)
-        );
+        int inset = previewPanel.height >= 130 ? 12 : 6;
+        int previewTop = previewPanel.height >= 130 ? 32 : inset;
+        Rect preview = new Rect(previewPanel.x + inset, previewPanel.y + previewTop,
+                previewPanel.width - 2 * inset, Math.max(0, previewPanel.height - previewTop - inset));
+        return new EditorLayout(header, back, previewPanel, controlsPanel, preview);
     }
 
-    private ControlLayout getControlLayout(int controlCount) {
-        Rect panel = getEditorLayout().controlsPanel;
-        int header = panel.height < 84 ? 30 : 54;
-        int availableW = panel.width - 24;
-        int rows = Math.max(1, (panel.height - header - 6) / 24);
-        int gap = 8;
-        // Leave enough room for both stepper buttons, the value field and reset.
-        int maxColumns = Math.max(1, (availableW + gap) / (190 + gap));
-        int columns = clamp(Math.ceilDiv(controlCount, rows), 1, maxColumns);
-        rows = clamp(Math.ceilDiv(controlCount, columns), 1, rows);
-        int width = (availableW - gap * (columns - 1)) / columns;
-        return new ControlLayout(panel.x + 12, panel.y + header, width, 24, rows, gap, columns);
+    private ControlLayout getControlLayout(int count) {
+        Rect panel = layout.controlsPanel;
+        int header = panel.height >= 160 ? 50 : 31;
+        int rows = clamp((panel.height - header - 5) / ROW_HEIGHT, 1, count);
+        int width = panel.width - 24 - (count > rows ? TRACK_WIDTH : 0);
+        return new ControlLayout(panel.x + 12, panel.y + header, width, rows);
     }
 
     private ColorControlLayout getColorControlLayout(int x, int y, int width) {
         int resetW = Math.min(54, Math.max(44, width / 5));
         int swatchW = Math.min(34, Math.max(28, width / 5));
-        int valueW = Math.max(64, width - swatchW - resetW - 8);
+        int nameW = Math.max(0, width - swatchW - resetW - 92);
+        int valueW = width - nameW - swatchW - resetW - 8;
         return new ColorControlLayout(
-                x,
+                x + nameW,
                 swatchW,
-                x + swatchW + 4,
+                x + nameW + swatchW + 4,
                 valueW,
                 x + width - resetW,
                 resetW
@@ -965,7 +955,8 @@ public class GuiRenderEditor extends GuiBase {
 
         double opacity = Configs.TOOL_HUD_OPACITY.getDoubleValue();
         int alpha = clamp((int)(255.0D * opacity), 25, 255);
-        Rect card = getHudPreviewCardRect(x, y, width, height);
+        int[] nativeSize = hudPreviewSize(width);
+        Rect card = hudPreviewBounds(x, y, width, height, nativeSize);
         ToolHudStyle style = Configs.TOOL_HUD_STYLE.getOptionListValue() instanceof ToolHudStyle hudStyle ? hudStyle : ToolHudStyle.FIXED_CARD;
 
         if (style == ToolHudStyle.ANCHORED_CARD) {
@@ -980,18 +971,38 @@ public class GuiRenderEditor extends GuiBase {
             context.fill(anchorX - 3, anchorY - 3, anchorX + 4, anchorY + 4, withAlpha(0xFF6F7B86, alpha));
         }
 
-        drawHudCard(context, card.x, card.y, card.width, card.height, alpha);
+        if (card.height == nativeSize[1]) {
+            drawHudCard(context, card.x, card.y, card.width, card.height, alpha);
+        } else {
+            float scale = card.height / (float)nativeSize[1];
+            var matrices = context.getMatrices();
+            matrices.pushMatrix();
+            try {
+                matrices.translate(card.x, card.y);
+                matrices.scale(scale, scale);
+                drawHudCard(context, 0, 0, nativeSize[0], nativeSize[1], alpha);
+            } finally {
+                matrices.popMatrix();
+            }
+        }
+    }
+
+    private int[] hudPreviewSize(int width) {
+        ContainerToolMode mode = Configs.CONTAINER_TOOL_MODE.getOptionListValue() instanceof ContainerToolMode toolMode ? toolMode : ContainerToolMode.CLEAR;
+        return ToolHudRenderer.getEditorPreviewCardSize(mode, Math.max(72, width - 16), 0.0f);
     }
 
     private Rect getHudPreviewCardRect(int x, int y, int width, int height) {
-        ContainerToolMode mode = Configs.CONTAINER_TOOL_MODE.getOptionListValue() instanceof ContainerToolMode toolMode ? toolMode : ContainerToolMode.CLEAR;
-        int[] size = ToolHudRenderer.getEditorPreviewCardSize(mode, Math.max(72, width - 16), 0.0f);
-        int panelW = size[0];
-        int panelH = size[1];
+        return hudPreviewBounds(x, y, width, height, hudPreviewSize(width));
+    }
+
+    private Rect hudPreviewBounds(int x, int y, int width, int height, int[] size) {
+        int panelH = Math.max(1, Math.min(size[1], height - 10));
+        int panelW = Math.round(size[0] * (panelH / (float)size[1]));
         int panelX = x + width / 2 + Configs.TOOL_HUD_CUSTOM_X.getIntegerValue();
         int panelY = y + height / 2 + Configs.TOOL_HUD_CUSTOM_Y.getIntegerValue();
         panelX = clamp(panelX, x + 8, Math.max(x + 8, x + width - panelW - 8));
-        panelY = clamp(panelY, y + 8, Math.max(y + 8, y + height - panelH - 8));
+        panelY = clamp(panelY, y + 4, Math.max(y + 4, y + height - panelH - 6));
         return new Rect(panelX, panelY, panelW, panelH);
     }
 
@@ -1544,7 +1555,7 @@ public class GuiRenderEditor extends GuiBase {
     }
 
     private Rect getPreviewBounds() {
-        return getEditorLayout().preview;
+        return layout.preview;
     }
 
     private boolean isPointInside(double mouseX, double mouseY, int x, int y, int width, int height) {
@@ -1600,11 +1611,6 @@ public class GuiRenderEditor extends GuiBase {
         return Math.max(0, radius - (int)Math.sqrt(Math.max(0.0D, radius * radius - dy * dy)));
     }
 
-    private void drawRoundedOutline(GuiContext context, int x, int y, int width, int height, int radius, int border, int fill) {
-        drawRoundedRect(context, x, y, width, height, radius, border);
-        drawRoundedRect(context, x + 1, y + 1, width - 2, height - 2, Math.max(0, radius - 1), fill);
-    }
-
     private void drawMaterialButton(GuiContext context, int x, int y, int width, int height, String label, boolean hovered, boolean primaryText) {
         int fill = hovered ? SURFACE_CONTAINER_HIGH : SURFACE_CONTAINER;
         int border = hovered ? PRIMARY : OUTLINE;
@@ -1613,7 +1619,18 @@ public class GuiRenderEditor extends GuiBase {
         context.fill(x + 1, y + height - 1, x + width - 1, y + height, border);
         context.fill(x, y + 1, x + 1, y + height - 1, border);
         context.fill(x + width - 1, y + 1, x + width, y + height - 1, border);
-        if (!label.isEmpty()) drawString(context, label, x + 8, y + 6, primaryText || hovered ? PRIMARY : TEXT);
+        if (label.isEmpty()) return;
+        int split = label.lastIndexOf(": ");
+        if (split > 0 && width > 70) {
+            String value = fitToWidth(label.substring(split + 2), width / 2);
+            int right = x + width - 7 - getStringWidth(value);
+            drawString(context, fitToWidth(label.substring(0, split), right - x - 12), x + 7, y + 6, TEXT);
+            drawString(context, value, right, y + 6, value.equals(tr("litematica_container_filler.gui.value.off")) ? MUTED_SOFT : PRIMARY);
+        } else {
+            String fitted = fitToWidth(label, width - 8);
+            int left = width <= 70 ? (width - getStringWidth(fitted)) / 2 : 7;
+            drawString(context, fitted, x + left, y + 6, primaryText || hovered ? PRIMARY : TEXT);
+        }
     }
 
     private void drawPreviewLabel(GuiContext context, String label, int cx, int y, int cellWidth) {
@@ -1733,24 +1750,6 @@ public class GuiRenderEditor extends GuiBase {
         return Math.floor(time * fpsLimit) / fpsLimit;
     }
 
-    private List<String> wrap(String text, int maxChars) {
-        if (text == null || text.isEmpty()) return List.of();
-        java.util.ArrayList<String> lines = new java.util.ArrayList<>();
-        for (String paragraph : text.split("\\n")) {
-            StringBuilder line = new StringBuilder();
-            for (String word : paragraph.split(" ")) {
-                if (line.length() > 0 && line.length() + word.length() + 1 > maxChars) {
-                    lines.add(line.toString());
-                    line.setLength(0);
-                }
-                if (line.length() > 0) line.append(' ');
-                line.append(word);
-            }
-            if (line.length() > 0) lines.add(line.toString());
-        }
-        return lines;
-    }
-
     private static String tr(String key) {
         return StringUtils.translate(key);
     }
@@ -1777,23 +1776,20 @@ public class GuiRenderEditor extends GuiBase {
     }
 
     private record Rect(int x, int y, int width, int height) {
+        boolean contains(double mx, double my) {
+            return mx >= x && mx < x + width && my >= y && my < y + height;
+        }
     }
 
-    private record EditorLayout(Rect previewPanel, Rect controlsPanel, Rect preview) {
+    private record EditorLayout(Rect header, Rect back, Rect previewPanel, Rect controlsPanel, Rect preview) {
     }
 
     private record ControlRect(int x, int y, int width) {
     }
 
-    private record ControlLayout(int x, int y, int width, int rowHeight, int rows, int gap, int columns) {
-        int capacity() {
-            return rows * columns;
-        }
-
+    private record ControlLayout(int x, int y, int width, int rows) {
         ControlRect rectFor(int index) {
-            int column = index / this.rows;
-            int row = index % this.rows;
-            return new ControlRect(this.x + column * (this.width + this.gap), this.y + row * this.rowHeight, this.width);
+            return new ControlRect(x, y + index * ROW_HEIGHT, width);
         }
     }
 
