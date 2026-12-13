@@ -1,5 +1,6 @@
 package com.mimicenzymes.litematicafiller.core;
 
+import com.mimicenzymes.litematicafiller.tool.BatchController;
 import com.mimicenzymes.litematicafiller.config.Configs;
 import com.mimicenzymes.litematicafiller.filter.ContainerBlockFilter;
 import com.mimicenzymes.litematicafiller.materials.FillMaterialCalculator;
@@ -132,7 +133,7 @@ public class RealContainerCache {
     public static boolean hasActiveConsumers() {
         if (!Configs.ENABLE_MOD.getBooleanValue()) return false;
 
-        boolean activeOperation = AutoFillerStateMachine.getInstance().isWorking() ||
+        boolean activeOperation = BatchController.get().active() || AutoFillerStateMachine.getInstance().isWorking() ||
                 ContainerToolStateMachine.getInstance().isWorking();
         if (Configs.HIGHLIGHT_CONTAINERS.getBooleanValue() ||
                 Configs.WORKING_STATE.getBooleanValue() ||
@@ -256,7 +257,7 @@ public class RealContainerCache {
             return;
         }
 
-        boolean activeOperation = AutoFillerStateMachine.getInstance().isWorking() || ContainerToolStateMachine.getInstance().isWorking();
+        boolean activeOperation = BatchController.get().active() || AutoFillerStateMachine.getInstance().isWorking() || ContainerToolStateMachine.getInstance().isWorking();
         if (activeOperation) {
             resetObservedHandler();
             return;
@@ -313,6 +314,14 @@ public class RealContainerCache {
     private static boolean isCacheableTargetContainer(MinecraftClient client, BlockPos pos) {
         if (client == null || client.world == null || pos == null) return false;
         return ContainerBlockFilter.isContainerLike(client.world.getBlockState(pos), client.world, pos);
+    }
+
+    public static boolean matchesBatchTarget(MinecraftClient client, BlockPos pos, ScreenHandler handler, boolean paired) {
+        var inventory = findPrimaryContainerInventory(client, handler);
+        if (inventory == null) return false;
+        int count = inventory.size();
+        if (paired && count != 54) return false;
+        return isPlausibleSlotCountForTarget(client, pos, count);
     }
 
     private static boolean isPlausibleSlotCountForTarget(MinecraftClient client, BlockPos pos, int slotCount) {
