@@ -406,7 +406,7 @@ public class GuiItemReplacementPicker extends GuiBase {
 
     private void closeToParent() {
         MaterialReplacementUi.refreshParentList();
-        GuiBase.openGui(this.parent);
+        GuiConfigs.returnToParent(this, this.parent);
     }
 
     private void refreshFilter() {
