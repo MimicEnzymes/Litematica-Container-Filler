@@ -3,7 +3,7 @@ package com.mimicenzymes.litematicafiller.mixin;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
-import net.minecraft.core.HolderLookup;
+import net.minecraft.core.HolderGetter;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -16,7 +16,7 @@ public class BlockEntityMixin {
             "saveWithoutMetadata",
             "saveWithFullMetadata"
     }, at = @At("RETURN"))
-    private void onSerializeNbtAny(HolderLookup.Provider registries, CallbackInfoReturnable<CompoundTag> cir) {
+    private void onSerializeNbtAny(HolderGetter.Provider registries, CallbackInfoReturnable<CompoundTag> cir) {
         if (!com.mimicenzymes.litematicafiller.config.Configs.ENABLE_MOD.getBooleanValue()) return;
         if (com.mimicenzymes.litematicafiller.core.MaterialReplacer.isNbtReplacementSuppressed()) return;
 

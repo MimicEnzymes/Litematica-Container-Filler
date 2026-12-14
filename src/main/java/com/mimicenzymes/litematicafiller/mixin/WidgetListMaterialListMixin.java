@@ -59,6 +59,7 @@ public abstract class WidgetListMaterialListMixin {
                         : "litematica_container_filler.message.material_locate_none";
                 Minecraft.getInstance().player.sendOverlayMessage(Component.translatable(key, count));
             }
+            return true;
         });
         ((WidgetContainerInvoker) entryWidget).lcf$addWidget(locateButton);
 
@@ -70,7 +71,7 @@ public abstract class WidgetListMaterialListMixin {
         int buttonX = this.lcf$getAdaptiveButtonX(entryWidget, width);
         ButtonGeneric button = new ButtonGeneric(buttonX, buttonY, width, 20, label);
         button.setHoverStrings(StringUtils.translate("litematica_container_filler.gui.tooltip.material_replace_button"));
-        button.setActionListener((clickedButton, mouseButton) -> MaterialReplacementUi.open(this.gui, sourceStack));
+        button.setActionListener((clickedButton, mouseButton) -> { MaterialReplacementUi.open(this.gui, sourceStack); return true; });
         ((WidgetContainerInvoker) entryWidget).lcf$addWidget(button);
     }
 

@@ -29,6 +29,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class GuiConfigs extends GuiConfigsBase {
+    public <T extends fi.dy.masa.malilib.gui.button.ButtonBase> T addButtonCompat(T button, java.util.function.BiConsumer<? super T, Integer> listener) {
+        return super.addButton(button, (clicked, mouseButton) -> {
+            @SuppressWarnings("unchecked") T typed = (T) clicked;
+            listener.accept(typed, mouseButton);
+            return true;
+        });
+    }
     private static final int LIST_X = 10;
     private static final int LIST_Y_COMPACT = 50;
     private static final int LIST_Y_WITH_EXTRA_BUTTON = 74;
@@ -70,12 +77,12 @@ public class GuiConfigs extends GuiConfigsBase {
         if (tab == Tab.BATCH) {
             var batch = BatchController.get();
             var button = new ButtonGeneric(10, 50, 130, 20, BatchController.tr(batch.active() ? "pauseButton" : "previewButton"));
-            this.addButton(button, (b, mouseButton) -> {
+            this.addButtonCompat(button, (b, mouseButton) -> {
                 GuiBase.openGui(null);
                 batch.preview(Minecraft.getInstance());
             });
             if (batch.active()) {
-                this.addButton(new ButtonGeneric(145, 50, 90, 20, BatchController.tr("cancel")), (b, mouseButton) -> {
+                this.addButtonCompat(new ButtonGeneric(145, 50, 90, 20, BatchController.tr("cancel")), (b, mouseButton) -> {
                     GuiBase.openGui(null);
                     batch.cancel(Minecraft.getInstance());
                 });
@@ -84,7 +91,7 @@ public class GuiConfigs extends GuiConfigsBase {
         if (tab == Tab.RENDER) {
             String label = fi.dy.masa.malilib.util.StringUtils.translate("litematica_container_filler.gui.button.render_editor");
             ButtonGeneric button = new ButtonGeneric(10, 50, 180, 20, label);
-            this.addButton(button, (clickedButton, mouseButton) -> GuiBase.openGui(new GuiRenderEditor(this)));
+            this.addButtonCompat(button, (clickedButton, mouseButton) -> GuiBase.openGui(new GuiRenderEditor(this)));
         }
     }
 
@@ -193,6 +200,7 @@ public class GuiConfigs extends GuiConfigsBase {
             this.addButton(visualButton, (clickedButton, mouseButton) -> {
                 Screen screen = this.host instanceof Screen hostScreen ? hostScreen : Minecraft.getInstance().gui.screen();
                 GuiBase.openGui(new GuiContainerFilter(screen));
+                return true;
             });
 
             ConfigButtonStringList rawButton = new ConfigButtonStringList(
@@ -243,6 +251,7 @@ public class GuiConfigs extends GuiConfigsBase {
             this.addButton(visualButton, (clickedButton, mouseButton) -> {
                 Screen screen = this.host instanceof Screen hostScreen ? hostScreen : Minecraft.getInstance().gui.screen();
                 GuiBase.openGui(new GuiGlobalMaterialReplacementPicker(screen));
+                return true;
             });
 
             ConfigButtonStringList rawButton = new ConfigButtonStringList(
@@ -282,6 +291,7 @@ public class GuiConfigs extends GuiConfigsBase {
                 if (client.player != null) {
                     client.player.sendOverlayMessage(Component.translatable("litematica_container_filler.message.manual_override_cleared", count));
                 }
+                return true;
             });
 
             x += triggerWidth + 2;

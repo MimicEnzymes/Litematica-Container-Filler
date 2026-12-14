@@ -28,7 +28,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 
-public class GuiItemReplacementPicker extends GuiBase {
+public class GuiItemReplacementPicker extends GuiCompatBase {
     private static final int PREFERRED_PANEL_WIDTH = 304;
     private static final int PREFERRED_PANEL_HEIGHT = 310;
     private static final int MIN_PANEL_WIDTH = 212;
@@ -163,7 +163,7 @@ public class GuiItemReplacementPicker extends GuiBase {
         });
 
         this.applyButton = new ButtonGeneric(applyX, bottomY - 1, applyWidth, 22, applyText);
-        this.addButton(this.applyButton, (button, mouseButton) -> this.applySelected());
+        this.addButtonCompat(this.applyButton, (button, mouseButton) -> this.applySelected());
 
         int buttonY = this.panelY + this.panelHeight - 66;
         String scopeText = this.getScopeButtonText();
@@ -180,7 +180,7 @@ public class GuiItemReplacementPicker extends GuiBase {
         this.scopeButton = new ButtonGeneric(scopeX, buttonY, scopeWidth, 22, scopeText);
         this.scopeButton.setEnabled(this.schematicKey != null && !this.schematicKey.isBlank());
         this.scopeButton.setHoverStrings(StringUtils.translate("litematica_container_filler.gui.tooltip.material_replace_scope"));
-        this.addButton(this.scopeButton, (button, mouseButton) -> {
+        this.addButtonCompat(this.scopeButton, (button, mouseButton) -> {
             if (this.schematicKey != null && !this.schematicKey.isBlank()) {
                 this.scope = this.scope.next();
                 this.updateScopeButtonTextAndLayout();
@@ -189,20 +189,20 @@ public class GuiItemReplacementPicker extends GuiBase {
 
         this.ignoreButton = new ButtonGeneric(ignoreX, buttonY, ignoreWidth, 22, ignoreText);
         this.ignoreButton.setHoverStrings(List.of(StringUtils.translate("litematica_container_filler.gui.tooltip.material_replace_ignore")));
-        this.addButton(this.ignoreButton, (button, mouseButton) -> {
+        this.addButtonCompat(this.ignoreButton, (button, mouseButton) -> {
             MaterialReplacementUi.addReplacementRule(this.source, new ItemStack(Items.AIR), this.scope, this.schematicKey);
             this.closeToParent();
         });
 
         this.resetButton = new ButtonGeneric(resetX, buttonY, resetWidth, 22, resetText);
         this.resetButton.setHoverStrings(StringUtils.translate("litematica_container_filler.gui.tooltip.material_replace_reset"));
-        this.addButton(this.resetButton, (button, mouseButton) -> {
+        this.addButtonCompat(this.resetButton, (button, mouseButton) -> {
             MaterialReplacementUi.resetReplacementRule(this.source, this.scope, this.schematicKey);
             this.closeToParent();
         });
 
         this.cancelButton = new ButtonGeneric(cancelX, bottomY - 1, cancelWidth, 22, cancelText);
-        this.addButton(this.cancelButton, (button, mouseButton) -> this.closeToParent());
+        this.addButtonCompat(this.cancelButton, (button, mouseButton) -> this.closeToParent());
     }
 
     @Override
@@ -296,7 +296,10 @@ public class GuiItemReplacementPicker extends GuiBase {
     }
 
     @Override
-    protected void drawContents(GuiContext drawContext, int mouseX, int mouseY, float partialTicks) {
+    protected void drawContents(GuiContext drawContext) {
+        int mouseX = drawContext.mouseX();
+        int mouseY = drawContext.mouseY();
+        float partialTicks = 0.0f;
         this.updateScrollAnimation();
         this.drawParent(drawContext, mouseX, mouseY, partialTicks);
         RenderUtils.drawRect(drawContext, 0, 0, this.getScreenWidth(), this.getScreenHeight(), 0x66000000);
@@ -316,10 +319,10 @@ public class GuiItemReplacementPicker extends GuiBase {
         drawContext.disableScissor();
         this.drawScrollbar(drawContext);
 
-        this.drawWidgets(drawContext, mouseX, mouseY);
-        this.drawButtons(drawContext, mouseX, mouseY, partialTicks);
-        this.searchField.renderWrapper(drawContext, mouseX, mouseY, partialTicks);
-        this.nameField.renderWrapper(drawContext, mouseX, mouseY, partialTicks);
+        this.drawWidgets(drawContext);
+        this.drawButtons(drawContext);
+        this.searchField.renderWrapper(drawContext.getGuiGraphics());
+        this.nameField.renderWrapper(drawContext.getGuiGraphics());
 
         int hoveredIndex = this.getHoveredIndex(mouseX, mouseY);
         if (hoveredIndex >= 0) {
@@ -342,13 +345,13 @@ public class GuiItemReplacementPicker extends GuiBase {
                 ? picker.getParentScreen()
                 : this.parent;
         if (background != null) {
-            background.extractRenderState(drawContext, mouseX, mouseY, partialTicks);
+            background.extractRenderState(drawContext.getGuiGraphics());
         }
     }
 
     private void drawItems(GuiContext drawContext, int mouseX, int mouseY) {
         int firstRow = Math.max(0, (int)Math.floor(this.smoothRowIndex));
-        double rowFraction = Mth.clamp(this.smoothRowIndex - firstRow, 0.0D, 0.999D);
+        double rowFraction = Math.clamp(this.smoothRowIndex - firstRow, 0.0D, 0.999D);
         int firstIndex = firstRow * this.gridColumns;
         int endIndex = Math.min(firstIndex + (this.gridRows + 1) * this.gridColumns, this.filteredItems.size());
         int scrollOffset = (int)Math.round(rowFraction * CELL_SIZE);
@@ -440,7 +443,7 @@ public class GuiItemReplacementPicker extends GuiBase {
         }
 
         this.sortItems(needle);
-        this.rowIndex = Mth.clamp(this.rowIndex, 0, this.getMaxRowIndex());
+        this.rowIndex = Math.clamp(this.rowIndex, 0, this.getMaxRowIndex());
         if (this.selectedItem != null) {
             this.moveRowTo(this.filteredItems.indexOf(this.selectedItem));
         }
@@ -510,7 +513,7 @@ public class GuiItemReplacementPicker extends GuiBase {
     }
 
     private void scrollRows(int delta) {
-        this.rowIndex = Mth.clamp(this.rowIndex + delta, 0, this.getMaxRowIndex());
+        this.rowIndex = Math.clamp(this.rowIndex + delta, 0, this.getMaxRowIndex());
     }
 
     private void updateScrollFromMouse(int mouseY) {
@@ -523,8 +526,8 @@ public class GuiItemReplacementPicker extends GuiBase {
         int barHeight = this.gridRows * CELL_SIZE;
         int thumbHeight = this.getScrollbarThumbHeight();
         int maxOffset = Math.max(1, barHeight - thumbHeight);
-        int offset = Mth.clamp(mouseY - this.gridY - this.scrollbarDragOffsetY, 0, maxOffset);
-        this.rowIndex = Mth.clamp((int) Math.round((double) offset * this.getMaxRowIndex() / maxOffset), 0, this.getMaxRowIndex());
+        int offset = Math.clamp(mouseY - this.gridY - this.scrollbarDragOffsetY, 0, maxOffset);
+        this.rowIndex = Math.clamp((int) Math.round((double) offset * this.getMaxRowIndex() / maxOffset), 0, this.getMaxRowIndex());
     }
 
     private int getScrollbarX() {
@@ -548,7 +551,7 @@ public class GuiItemReplacementPicker extends GuiBase {
         if (totalRows <= this.gridRows) return this.gridY;
 
         int maxOffset = barHeight - thumbHeight;
-        return this.gridY + Mth.clamp((int)Math.round(rowIndexValue * maxOffset / (totalRows - this.gridRows)), 0, maxOffset);
+        return this.gridY + Math.clamp((int)Math.round(rowIndexValue * maxOffset / (totalRows - this.gridRows)), 0, maxOffset);
     }
 
     private void moveRowTo(int index) {
@@ -560,7 +563,7 @@ public class GuiItemReplacementPicker extends GuiBase {
         while (index >= (this.rowIndex + this.gridRows) * this.gridColumns) {
             this.rowIndex++;
         }
-        this.rowIndex = Mth.clamp(this.rowIndex, 0, this.getMaxRowIndex());
+        this.rowIndex = Math.clamp(this.rowIndex, 0, this.getMaxRowIndex());
     }
 
     private int getTotalRows() {
@@ -576,8 +579,8 @@ public class GuiItemReplacementPicker extends GuiBase {
         int gridWidth = this.gridColumns * CELL_SIZE;
         this.gridX = this.panelX + Math.max(14, (this.panelWidth - gridWidth - 13) / 2);
         this.gridY = this.panelY + GRID_TOP_OFFSET;
-        this.rowIndex = Mth.clamp(this.rowIndex, 0, this.getMaxRowIndex());
-        this.smoothRowIndex = Mth.clamp(this.smoothRowIndex, 0.0D, this.getMaxRowIndex());
+        this.rowIndex = Math.clamp(this.rowIndex, 0, this.getMaxRowIndex());
+        this.smoothRowIndex = Math.clamp(this.smoothRowIndex, 0.0D, this.getMaxRowIndex());
     }
 
     private void repositionControls() {
@@ -636,16 +639,16 @@ public class GuiItemReplacementPicker extends GuiBase {
 
     private void clampPanel() {
         this.updateDimensions();
-        this.panelX = Mth.clamp(this.panelX, 4, Math.max(4, this.getScreenWidth() - this.panelWidth - 4));
-        this.panelY = Mth.clamp(this.panelY, 4, Math.max(4, this.getScreenHeight() - this.panelHeight - 4));
+        this.panelX = Math.clamp(this.panelX, 4, Math.max(4, this.getScreenWidth() - this.panelWidth - 4));
+        this.panelY = Math.clamp(this.panelY, 4, Math.max(4, this.getScreenHeight() - this.panelHeight - 4));
     }
 
     private void updateDimensions() {
-        this.panelWidth = Mth.clamp(PREFERRED_PANEL_WIDTH, MIN_PANEL_WIDTH, Math.max(MIN_PANEL_WIDTH, this.getScreenWidth() - 8));
-        this.panelHeight = Mth.clamp(PREFERRED_PANEL_HEIGHT, MIN_PANEL_HEIGHT, Math.max(MIN_PANEL_HEIGHT, this.getScreenHeight() - 8));
-        this.gridColumns = Mth.clamp((this.panelWidth - GRID_SIDE_RESERVE) / CELL_SIZE, 4, MAX_GRID_COLUMNS);
+        this.panelWidth = Math.clamp(PREFERRED_PANEL_WIDTH, MIN_PANEL_WIDTH, Math.max(MIN_PANEL_WIDTH, this.getScreenWidth() - 8));
+        this.panelHeight = Math.clamp(PREFERRED_PANEL_HEIGHT, MIN_PANEL_HEIGHT, Math.max(MIN_PANEL_HEIGHT, this.getScreenHeight() - 8));
+        this.gridColumns = Math.clamp((this.panelWidth - GRID_SIDE_RESERVE) / CELL_SIZE, 4, MAX_GRID_COLUMNS);
         int availableGridHeight = Math.max(CELL_SIZE, this.panelHeight - GRID_TOP_OFFSET - GRID_BOTTOM_RESERVE);
-        this.gridRows = Mth.clamp(availableGridHeight / CELL_SIZE, 1, MAX_GRID_ROWS);
+        this.gridRows = Math.clamp(availableGridHeight / CELL_SIZE, 1, MAX_GRID_ROWS);
     }
 
     private void updateScrollAnimation() {

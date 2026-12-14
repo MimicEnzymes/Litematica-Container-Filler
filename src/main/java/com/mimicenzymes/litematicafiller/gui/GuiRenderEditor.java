@@ -28,7 +28,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-public class GuiRenderEditor extends GuiBase {
+public class GuiRenderEditor extends GuiCompatBase {
     private static final int BACKGROUND_TOP = 0xFF0E1218;
     private static final int BACKGROUND_BOTTOM = 0xFF151B24;
     private static final int APP_BAR = 0xF2121720;
@@ -107,7 +107,7 @@ public class GuiRenderEditor extends GuiBase {
     private void rebuildVisibleRows() {
         ColorInputBinding focused = getFocusedColorInput();
         String draft = focused == null ? null : focused.field.getTextWrapper();
-        this.clearButtons();
+        this.clearElements();
         this.colorInputs.clear();
         visibleControls = controls.subList(firstRow, firstRow + controlLayout.rows);
         for (int i = 0; i < visibleControls.size(); i++) {
@@ -127,8 +127,8 @@ public class GuiRenderEditor extends GuiBase {
             ButtonGeneric next = new ButtonGeneric(right - 20, panel.y + 6, 20, 20, ">");
             previous.setEnabled(firstRow > 0);
             next.setEnabled(firstRow < maxScroll());
-            this.addButton(previous, (button, mouseButton) -> scrollTo(firstRow - controlLayout.rows));
-            this.addButton(next, (button, mouseButton) -> scrollTo(firstRow + controlLayout.rows));
+            this.addButtonCompat(previous, (button, mouseButton) -> scrollTo(firstRow - controlLayout.rows));
+            this.addButtonCompat(next, (button, mouseButton) -> scrollTo(firstRow + controlLayout.rows));
         }
     }
 
@@ -282,14 +282,14 @@ public class GuiRenderEditor extends GuiBase {
         return new ControlSpec(rect -> {
             ButtonGeneric button = new ButtonGeneric(rect.x, rect.y, rect.width, 20, "");
             button.setHoverStrings(tr("litematica_container_filler.gui.label.hud_position_hint"));
-            this.addButton(button, (clickedButton, mouseButton) -> resetHudPosition());
+            this.addButtonCompat(button, (clickedButton, mouseButton) -> resetHudPosition());
         }, () -> tr("litematica_container_filler.gui.button.reset_hud_position"), () -> "litematica_container_filler.gui.label.hud_position_hint", ControlKind.BUTTON, null);
     }
 
     private int addBooleanButton(int x, int y, int width, ConfigBoolean config) {
         ButtonGeneric button = new ButtonGeneric(x, y, width, 20, "");
         button.setHoverStrings(tr(config.getComment()));
-        this.addButton(button, (clickedButton, mouseButton) -> {
+        this.addButtonCompat(button, (clickedButton, mouseButton) -> {
             config.setBooleanValue(!config.getBooleanValue());
             Configs.saveToFile();
             this.initGui();
@@ -300,7 +300,7 @@ public class GuiRenderEditor extends GuiBase {
     private int addOptionButton(int x, int y, int width, ConfigOptionList config) {
         ButtonGeneric button = new ButtonGeneric(x, y, width, 20, "");
         button.setHoverStrings(tr(config.getComment()));
-        this.addButton(button, (clickedButton, mouseButton) -> {
+        this.addButtonCompat(button, (clickedButton, mouseButton) -> {
             config.setOptionListValue(config.getOptionListValue().cycle(mouseButton == 0));
             Configs.saveToFile();
             this.initGui();
@@ -311,20 +311,20 @@ public class GuiRenderEditor extends GuiBase {
     private int addStepper(int x, int y, int width, ConfigInteger config, int step) {
         int resetW = clamp(width / 5, 40, 52);
         int valueW = width - resetW - 60;
-        this.addButton(new ButtonGeneric(x, y, 24, 20, ""), (button, mouseButton) -> {
+        this.addButtonCompat(new ButtonGeneric(x, y, 24, 20, ""), (button, mouseButton) -> {
             config.setIntegerValue(config.getIntegerValue() - step);
             Configs.saveToFile();
             this.initGui();
         });
         ButtonGeneric value = new ButtonGeneric(x + 28, y, valueW, 20, "");
         value.setHoverStrings(tr(config.getComment()));
-        this.addButton(value, (button, mouseButton) -> {});
-        this.addButton(new ButtonGeneric(x + 32 + valueW, y, 24, 20, ""), (button, mouseButton) -> {
+        this.addButtonCompat(value, (button, mouseButton) -> {});
+        this.addButtonCompat(new ButtonGeneric(x + 32 + valueW, y, 24, 20, ""), (button, mouseButton) -> {
             config.setIntegerValue(config.getIntegerValue() + step);
             Configs.saveToFile();
             this.initGui();
         });
-        this.addButton(new ButtonGeneric(x + width - resetW, y, resetW, 20, ""), (button, mouseButton) -> {
+        this.addButtonCompat(new ButtonGeneric(x + width - resetW, y, resetW, 20, ""), (button, mouseButton) -> {
             config.resetToDefault();
             Configs.saveToFile();
             this.initGui();
@@ -335,20 +335,20 @@ public class GuiRenderEditor extends GuiBase {
     private int addStepper(int x, int y, int width, ConfigDouble config, double step) {
         int resetW = clamp(width / 5, 40, 52);
         int valueW = width - resetW - 60;
-        this.addButton(new ButtonGeneric(x, y, 24, 20, ""), (button, mouseButton) -> {
+        this.addButtonCompat(new ButtonGeneric(x, y, 24, 20, ""), (button, mouseButton) -> {
             config.setDoubleValue(config.getDoubleValue() - step);
             Configs.saveToFile();
             this.initGui();
         });
         ButtonGeneric value = new ButtonGeneric(x + 28, y, valueW, 20, "");
         value.setHoverStrings(tr(config.getComment()));
-        this.addButton(value, (button, mouseButton) -> {});
-        this.addButton(new ButtonGeneric(x + 32 + valueW, y, 24, 20, ""), (button, mouseButton) -> {
+        this.addButtonCompat(value, (button, mouseButton) -> {});
+        this.addButtonCompat(new ButtonGeneric(x + 32 + valueW, y, 24, 20, ""), (button, mouseButton) -> {
             config.setDoubleValue(config.getDoubleValue() + step);
             Configs.saveToFile();
             this.initGui();
         });
-        this.addButton(new ButtonGeneric(x + width - resetW, y, resetW, 20, ""), (button, mouseButton) -> {
+        this.addButtonCompat(new ButtonGeneric(x + width - resetW, y, resetW, 20, ""), (button, mouseButton) -> {
             config.resetToDefault();
             Configs.saveToFile();
             this.initGui();
@@ -358,13 +358,13 @@ public class GuiRenderEditor extends GuiBase {
 
     private int addColorControl(int x, int y, int width, ConfigColor config) {
         ColorControlLayout layout = getColorControlLayout(x, y, width);
-        this.addButton(new ButtonGeneric(layout.swatchX, y, layout.swatchW, 20, ""), (button, mouseButton) -> openColorEditor(config));
+        this.addButtonCompat(new ButtonGeneric(layout.swatchX, y, layout.swatchW, 20, ""), (button, mouseButton) -> openColorEditor(config));
         GuiTextFieldGeneric field = new GuiTextFieldGeneric(layout.valueX + 3, y + 2, Math.max(24, layout.valueW - 6), 16, this.font);
         field.setTextWrapper(config.getStringValue());
         field.setMaxLengthWrapper(10);
         field.setHoverTooltip(tr(config.getComment()));
         this.colorInputs.add(new ColorInputBinding(config, field));
-        this.addButton(new ButtonGeneric(layout.resetX, y, layout.resetW, 20, ""), (button, mouseButton) -> {
+        this.addButtonCompat(new ButtonGeneric(layout.resetX, y, layout.resetW, 20, ""), (button, mouseButton) -> {
             config.resetToDefault();
             Configs.saveToFile();
             this.initGui();
@@ -385,12 +385,12 @@ public class GuiRenderEditor extends GuiBase {
     }
 
     @Override
-    protected void drawScreenBackground(GuiContext GuiContext, int mouseX, int mouseY) {
+    protected void drawScreenBackground(GuiContext GuiContext) {
         drawGradient(GuiContext, 0, 0, getScreenWidth(), getScreenHeight(), BACKGROUND_TOP, BACKGROUND_BOTTOM);
     }
 
     @Override
-    protected void drawTitle(GuiContext context, int mouseX, int mouseY, float partialTicks) {
+    protected void drawTitle(GuiContext context) {
     }
 
     @Override
@@ -479,7 +479,10 @@ public class GuiRenderEditor extends GuiBase {
     }
 
     @Override
-    protected void drawContents(GuiContext context, int mouseX, int mouseY, float partialTicks) {
+    protected void drawContents(GuiContext context) {
+        int mouseX = context.mouseX();
+        int mouseY = context.mouseY();
+        float partialTicks = 0.0f;
         if (thumbGrab >= 0) dragScroll(mouseY);
         updateDrag(mouseX, mouseY);
         drawChrome(context, mouseX, mouseY);
@@ -500,7 +503,7 @@ public class GuiRenderEditor extends GuiBase {
             String desc = tr("litematica_container_filler.gui.label.render_editor." + tab.key + ".desc");
             drawString(context, fitToWidth(desc, right.width - 26), right.x + 12, right.y + 32, MUTED);
         }
-        super.drawContents(context, mouseX, mouseY, partialTicks);
+        super.drawContents(context);
         drawTabControlsOverlay(context, mouseX, mouseY);
     }
 
@@ -712,7 +715,7 @@ public class GuiRenderEditor extends GuiBase {
         boolean hovered = isHover(mouseX, mouseY, layout.valueX, y, layout.valueW, 20);
         drawMaterialButton(context, layout.valueX, y, layout.valueW, 20, "", hovered || focused, false);
         if (input != null) {
-            input.field.renderWrapper(context, mouseX, mouseY, 0.0f);
+            input.field.renderWrapper(context.getGuiGraphics());
         } else {
         drawString(context, fit(label, Math.max(12, layout.valueW / 6)), layout.valueX + 8, y + 6, TEXT);
         }

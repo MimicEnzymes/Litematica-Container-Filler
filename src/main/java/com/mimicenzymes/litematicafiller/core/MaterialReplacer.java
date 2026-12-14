@@ -228,6 +228,33 @@ public class MaterialReplacer {
         replaceInListTag(itemsList, registries, schematicKey);
     }
 
+    public static void replaceInListTag(net.minecraft.nbt.ListTag itemsList, net.minecraft.core.HolderGetter.Provider registries, String schematicKey) {
+        if (isNbtReplacementSuppressed()) return;
+        checkReload();
+        if (!hasReplacementRules(schematicKey)) return;
+
+        for (int i = 0; i < itemsList.size(); i++) {
+            if (itemsList.get(i) instanceof net.minecraft.nbt.CompoundTag itemTag) {
+                DynamicOps<Tag> ops = registries.createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE);
+                ItemStack original = ItemStack.OPTIONAL_CODEC.parse(ops, itemTag).result().orElse(ItemStack.EMPTY);
+                if (!original.isEmpty()) {
+                    ItemStack replaced = replaceSingleStackLoaded(original, schematicKey);
+                    if (replaced != original && !ItemStack.matches(replaced, original)) {
+                        if (replaced == null || replaced.isEmpty()) {
+                            itemsList.remove(i--);
+                            continue;
+                        }
+                        Tag newTag = ItemStack.OPTIONAL_CODEC.encodeStart(ops, replaced).result().orElse(null);
+                        if (newTag instanceof net.minecraft.nbt.CompoundTag newCompound) {
+                            if (itemTag.contains("Slot")) newCompound.put("Slot", itemTag.get("Slot"));
+                            itemsList.set(i, newCompound);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     public static void replaceInListTag(net.minecraft.nbt.ListTag itemsList, net.minecraft.core.HolderLookup.Provider registries, String schematicKey) {
         if (isNbtReplacementSuppressed()) return;
         checkReload();

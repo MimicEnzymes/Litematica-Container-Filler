@@ -195,7 +195,7 @@ public class HighlightRenderer {
             if (Configs.RENDER_STATE_GLASS.getBooleanValue() || Configs.RENDER_STATE_TOP_PLATE.getBooleanValue()) {
                 fillCtx = new RenderContext(
                         () -> "litematica_filler_glass",
-                        xray ? MaLiLibPipelines.POSITION_COLOR_TRANSLUCENT_NO_DEPTH_NO_CULL : MaLiLibPipelines.POSITION_COLOR_TRANSLUCENT_LEQUAL_DEPTH_OFFSET_2,
+                        xray ? MaLiLibPipelines.POSITION_COLOR_MASA_NO_DEPTH : MaLiLibPipelines.POSITION_COLOR_TRANSLUCENT_LEQUAL_DEPTH_OFFSET_2,
                         POSITION_COLOR_FORMAT_BINDING
                 );
 
@@ -304,7 +304,7 @@ public class HighlightRenderer {
 
             ctx = new RenderContext(
                     () -> "litematica_filler_task_overlays",
-                    xray ? MaLiLibPipelines.POSITION_COLOR_TRANSLUCENT_NO_DEPTH_NO_CULL : MaLiLibPipelines.POSITION_COLOR_TRANSLUCENT_LEQUAL_DEPTH_OFFSET_2,
+                    xray ? MaLiLibPipelines.POSITION_COLOR_MASA_NO_DEPTH : MaLiLibPipelines.POSITION_COLOR_TRANSLUCENT_LEQUAL_DEPTH_OFFSET_2,
                     POSITION_COLOR_FORMAT_BINDING
             );
 
@@ -383,7 +383,7 @@ public class HighlightRenderer {
 
             ctx = new RenderContext(
                     () -> "litematica_filler_material_focus",
-                    MaLiLibPipelines.POSITION_COLOR_TRANSLUCENT_NO_DEPTH_NO_CULL,
+                    MaLiLibPipelines.POSITION_COLOR_MASA_NO_DEPTH,
                     POSITION_COLOR_FORMAT_BINDING
             );
 

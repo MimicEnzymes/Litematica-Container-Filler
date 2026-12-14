@@ -11,7 +11,7 @@ import fi.dy.masa.malilib.render.GuiContext;
 
 import static com.mimicenzymes.litematicafiller.tool.BatchController.tr;
 
-public class GuiBatchPreview extends GuiBase {
+public class GuiBatchPreview extends GuiCompatBase {
     private final BatchPlan plan;
     private final boolean destructive;
     private int page, capacity, pages, x, y, width, height;
@@ -25,7 +25,7 @@ public class GuiBatchPreview extends GuiBase {
 
     @Override public void initGui() {
         super.initGui();
-        clearButtons();
+        clearElements();
         width = Math.min(400, getScreenWidth() - 20);
         height = Math.min(306, getScreenHeight() - 16);
         x = (getScreenWidth() - width) / 2;
@@ -38,28 +38,31 @@ public class GuiBatchPreview extends GuiBase {
             ButtonGeneric next = new ButtonGeneric(x + width - 32, y + 9, 20, 18, ">");
             prev.setEnabled(page > 0);
             next.setEnabled(page + 1 < pages);
-            addButton(prev, (b, m) -> { page--; initGui(); });
-            addButton(next, (b, m) -> { page++; initGui(); });
+            addButtonCompat(prev, (b, m) -> { page--; initGui(); });
+            addButtonCompat(next, (b, m) -> { page++; initGui(); });
         }
         int bottom = y + height - 32;
-        addButton(new ButtonGeneric(x + 12, bottom, 85, 20, tr("cancel")), (b, m) -> GuiBase.openGui(null));
+        addButtonCompat(new ButtonGeneric(x + 12, bottom, 85, 20, tr("cancel")), (b, m) -> GuiBase.openGui(null));
         String confirm = tr(destructive ? "confirmDrop" : "confirm", plan.targets().size());
-        addButton(new ButtonGeneric(x + width - 169, bottom, 157, 20, confirm), (b, m) -> {
+        addButtonCompat(new ButtonGeneric(x + width - 169, bottom, 157, 20, confirm), (b, m) -> {
             if (m != 0) return;
             GuiBase.openGui(null);
             BatchController.get().begin(Minecraft.getInstance(), plan);
         });
     }
 
-    @Override protected void drawScreenBackground(GuiContext context, int mouseX, int mouseY) {
+    @Override protected void drawScreenBackground(GuiContext context) {
         context.fill(0, 0, getScreenWidth(), getScreenHeight(), 0x88060C13);
         context.fill(x, y, x + width, y + height, 0xFA121D2A);
         context.fill(x, y, x + width, y + 2, destructive ? 0xFFFF856D : 0xFF5EE2C3);
         context.fill(x + 10, y + 85, x + width - 10, y + 86, 0xFF435368);
     }
 
-    @Override protected void drawContents(GuiContext context, int mouseX, int mouseY, float partialTicks) {
-        super.drawContents(context, mouseX, mouseY, partialTicks);
+    @Override protected void drawContents(GuiContext context) {
+        int mouseX = context.mouseX();
+        int mouseY = context.mouseY();
+        float partialTicks = 0.0f;
+        super.drawContents(context);
         line(context, tr("preview", plan.action().getDisplayName()), 14, 0xFF7FE7D0);
         if (pages > 1) {
             String label = (page + 1) + "/" + pages;

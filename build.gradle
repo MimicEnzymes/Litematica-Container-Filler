@@ -1,5 +1,5 @@
 plugins {
-    id 'net.fabricmc.fabric-loom' version '1.17.20'
+    id 'net.fabricmc.fabric-loom' version '1.19.7'
     id 'maven-publish'
 }
 
@@ -24,10 +24,9 @@ dependencies {
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
     implementation files("libs/litematica-fabric-${project.litematica_version}.jar")
     implementation files("libs/malilib-fabric-${project.malilib_version}.jar")
-    compileOnly files('libs/modmenu-21.0.0.jar')
-    runtimeOnly files('libs/modmenu-21.0.0.jar')
+    compileOnly files('libs/modmenu-22.0.0-rc.1.jar')
+    runtimeOnly files('libs/modmenu-22.0.0-rc.1.jar')
     compileOnly files('libs/quickshulker-3.1.1-26.3.jar')
-    runtimeOnly files('libs/quickshulker-3.1.1-26.3.jar')
 }
 
 java {

@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(Hud.class)
 public class InGameHudMixin {
     @Inject(method = "extractRenderState", at = @At("TAIL"))
-    private void litematicaContainerFiller$renderToolHud(GuiGraphicsExtractor context, DeltaTracker tickCounter, CallbackInfo ci) {
+    private void litematicaContainerFiller$renderToolHud(GuiGraphicsExtractor context, CallbackInfo ci) {
         Minecraft client = Minecraft.getInstance();
         if (Configs.ENABLE_MOD.getBooleanValue() && !client.gui.hud.isHidden() && Configs.BATCH_HUD.getBooleanValue() && BatchController.get().active()) {
             renderBatch(context, client, BatchController.get());

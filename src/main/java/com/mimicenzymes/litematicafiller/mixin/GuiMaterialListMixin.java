@@ -135,8 +135,10 @@ public abstract class GuiMaterialListMixin extends GuiListBase<MaterialListEntry
         clearBtn.setEnabled(MaterialReplacementUi.findSchematicKey((GuiMaterialList) (Object) this) != null);
         clearBtn.setHoverStrings(StringUtils.translate("litematica_container_filler.gui.tooltip.clear_schematic_replacements"));
 
-        this.addButton(clearBtn, (button, mouseButton) ->
-                MaterialReplacementUi.clearCurrentSchematicReplacementRules((GuiMaterialList) (Object) this));
+        this.addButton(clearBtn, (button, mouseButton) -> {
+            MaterialReplacementUi.clearCurrentSchematicReplacementRules((GuiMaterialList) (Object) this);
+            return true;
+        });
 
         int toggleWidth = mimic_getButtonWidth(text, 44);
         ButtonGeneric toggleBtn = new ButtonGeneric(maxX + clearWidth + 2, targetY, toggleWidth, 20, text);
@@ -148,6 +150,7 @@ public abstract class GuiMaterialListMixin extends GuiListBase<MaterialListEntry
             int scroll = this.getListWidget().getScrollbar().getValue();
             this.initGui();
             this.getListWidget().getScrollbar().setValue(scroll);
+            return true;
         });
     }
 

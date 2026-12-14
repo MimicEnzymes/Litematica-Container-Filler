@@ -22,7 +22,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-public class GuiContainerFilter extends GuiBase {
+public class GuiContainerFilter extends GuiCompatBase {
     private static final int BUTTON_MIN_WIDTH = 112;
     private static final int BUTTON_MAX_WIDTH = 156;
     private static final int BUTTON_HEIGHT = 25;
@@ -84,7 +84,7 @@ public class GuiContainerFilter extends GuiBase {
     @Override
     public void initGui() {
         super.initGui();
-        this.clearButtons();
+        this.clearElements();
 
         FilterLayout layout = getFilterLayout();
 
@@ -102,25 +102,25 @@ public class GuiContainerFilter extends GuiBase {
 
         FooterLayout footer = getFooterLayout();
         ButtonGeneric defaults = new ButtonGeneric(footer.defaultsX, footer.y, footer.defaultsW, 20, "");
-        this.addButton(defaults, (button, mouseButton) -> {
+        this.addButtonCompat(defaults, (button, mouseButton) -> {
             Configs.CONTAINER_FILTER_LIST.setStrings(new ArrayList<>(Configs.CONTAINER_FILTER_LIST.getDefaultStrings()));
             Configs.saveToFile();
             this.initGui();
         });
 
         ButtonGeneric clear = new ButtonGeneric(footer.clearX, footer.y, footer.clearW, 20, "");
-        this.addButton(clear, (button, mouseButton) -> {
+        this.addButtonCompat(clear, (button, mouseButton) -> {
             Configs.CONTAINER_FILTER_LIST.setStrings(List.of());
             Configs.saveToFile();
             this.initGui();
         });
 
         ButtonGeneric back = new ButtonGeneric(footer.backX, footer.y, footer.backW, 20, "");
-        this.addButton(back, (button, mouseButton) -> this.onClose());
+        this.addButtonCompat(back, (button, mouseButton) -> this.onClose());
     }
 
     @Override
-    protected void drawScreenBackground(GuiContext drawContext, int mouseX, int mouseY) {
+    protected void drawScreenBackground(GuiContext drawContext) {
         drawContext.fillGradient(0, 0, this.getScreenWidth(), this.getScreenHeight(), BACKGROUND_TOP, BACKGROUND_BOTTOM);
         drawContext.fill(0, 0, this.getScreenWidth(), 68, APP_BAR);
         drawContext.fill(0, 67, this.getScreenWidth(), 68, OUTLINE);
@@ -130,14 +130,17 @@ public class GuiContainerFilter extends GuiBase {
     }
 
     @Override
-    protected void drawTitle(GuiContext drawContext, int mouseX, int mouseY, float partialTicks) {
+    protected void drawTitle(GuiContext drawContext) {
     }
 
     @Override
-    protected void drawContents(GuiContext drawContext, int mouseX, int mouseY, float partialTicks) {
+    protected void drawContents(GuiContext drawContext) {
+        int mouseX = drawContext.mouseX();
+        int mouseY = drawContext.mouseY();
+        float partialTicks = 0.0f;
         int x = 16;
         int y = 18;
-        super.drawContents(drawContext, mouseX, mouseY, partialTicks);
+        super.drawContents(drawContext);
         this.drawString(drawContext, this.title, x + 8, y, TEXT);
         this.drawString(drawContext, StringUtils.translate("litematica_container_filler.gui.label.container_filter_picker"), x + 8, y + 14, MUTED);
         drawContext.fill(x + 8, y + 31, x + 36, y + 33, PRIMARY);
@@ -307,7 +310,9 @@ public class GuiContainerFilter extends GuiBase {
         }
 
         @Override
-        public void render(GuiContext drawContext, int mouseX, int mouseY, boolean selected) {
+        public void render(GuiContext drawContext, boolean selected) {
+            int mouseX = drawContext.mouseX();
+            int mouseY = drawContext.mouseY();
             boolean enabled = isSelected(this.entry);
             boolean hovered = this.isMouseOver(mouseX, mouseY);
             int x = this.getX();
