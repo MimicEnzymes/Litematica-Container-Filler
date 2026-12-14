@@ -5,7 +5,6 @@
   <p>
     <a href="https://modrinth.com/mod/litematica-container-filler/versions">Modrinth 下载</a> ·
     <a href="https://github.com/MimicEnzymes/Litematica-Container-Filler/releases">GitHub 下载</a> ·
-    <a href="https://github.com/MimicEnzymes/Litematica-Container-Filler/releases/tag/0.10.4">0.10.4 更新日志</a> ·
     <a href="https://github.com/MimicEnzymes/Litematica-Container-Filler/issues">反馈问题</a>
   </p>
 </div>
@@ -19,19 +18,6 @@
 1. 为当前游戏实例安装 [Fabric Loader](https://fabricmc.net/use/installer/)。
 2. 下载对应 Minecraft 版本的 [Fabric API](https://modrinth.com/mod/fabric-api)、[MaLiLib](https://modrinth.com/mod/malilib)、[Litematica](https://modrinth.com/mod/litematica) 和本模组，将这四个模组的 JAR 放入该实例的 `mods` 文件夹。
 3. 启动游戏，进入世界后按 `L + C` 打开设置。也可以从 Mod Menu 或 MaLiLib 的配置列表进入。
-
-### 0.10.4 文件选择
-
-以 Minecraft 1.21.5 为例，在 GitHub 下载 `litematica_container_filler-0.10.4-1.21.6.jar`。下表列出共用同一个文件的游戏版本。
-
-| Minecraft 版本 | JAR 文件名末尾 |
-| --- | --- |
-| 1.21.3、1.21.4 | `-1.21.4.jar` |
-| 1.21.5、1.21.6 | `-1.21.6.jar` |
-| 1.21.7、1.21.8 | `-1.21.8.jar` |
-| 26.1、26.1.1、26.1.2 | `-26.1.jar` |
-
-1.21、1.21.1、1.21.10、1.21.11、26.2 和 26.3 各有独立文件，选择与游戏版本同名的后缀即可。[26.4 分支](https://github.com/MimicEnzymes/Litematica-Container-Filler/tree/26.4) 单独维护，未包含在 0.10.4 的发布文件中。
 
 ## 快速开始
 
@@ -149,9 +135,7 @@ Windows PowerShell 使用 `.\gradlew.bat build`。成品位于 `build/libs/`，�
 
 本项目使用 [LGPL-3.0-only](LICENSE) 许可证。第三方项目的代码、资源和二进制文件适用各自的许可证。部分分支在 `libs/` 中保留了构建所需的依赖。引入第三方源码前，请确认许可证兼容性，保留原始版权声明，并按要求附上许可证或 NOTICE 文件。
 
-感谢 [Uhuli](https://github.com/MimicEnzymes/Litematica-Container-Filler/pull/71) 贡献 Minecraft 26.3 适配，感谢 [BillBlueInnit](https://github.com/MimicEnzymes/Litematica-Container-Filler/pull/72) 改进填充、材料统计和性能。批量工具设计及部分材料列表和界面改进参考了 [york626 的分支](https://github.com/york626/Litematica-Container-Filler)。
-
-本模组基于 Fabric、Litematica 和 MaLiLib 开发，并与 Mod Menu、QuickShulker、TakeItOut、Servux 和 MiniHUD 集成。物品替换、连续操作、背包交互和容器工具的设计也参考了 SchematicPreview、litematica-printer、itemscroller 和 tweakermore。
+本模组基于 Fabric、Litematica 和 MaLiLib 开发，并与 Mod Menu、QuickShulker、Servux 和 MiniHUD 集成。物品替换、连续操作、背包交互和容器工具的设计也参考了 SchematicPreview、litematica-printer、itemscroller 和 tweakermore。
 
 ---
 
