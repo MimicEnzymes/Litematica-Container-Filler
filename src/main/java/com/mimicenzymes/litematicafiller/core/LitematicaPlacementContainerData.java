@@ -26,6 +26,13 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 
 public class LitematicaPlacementContainerData {
+    // Older Litematica versions store vanilla NBT directly in the region map.
+    public static CompoundTag toBlockEntityNbt(Object value) {
+        if (value instanceof CompoundTag nbt) return nbt;
+        if (value instanceof CompoundData data) return DataConverterNbt.toVanillaCompound(data);
+        return null;
+    }
+
     private static volatile Snapshot snapshot = Snapshot.empty();
 
     public static Set<BlockPos> rebuildIndex() {
@@ -110,16 +117,15 @@ public class LitematicaPlacementContainerData {
         for (String regionName : placement.getSubRegionBoxes(RequiredEnabled.PLACEMENT_ENABLED).keySet()) {
             SubRegionPlacement regionPlacement = placement.getRelativeSubRegionPlacement(regionName);
             LitematicaBlockStateContainer container = schematic.getSubRegionContainer(regionName);
-            Map<BlockPos, CompoundData> regionBlockEntities = schematic.getBlockEntityMapForRegion(regionName);
+            Map<BlockPos, ?> regionBlockEntities = schematic.getBlockEntityMapForRegion(regionName);
             if (regionPlacement == null || container == null || regionBlockEntities == null || regionBlockEntities.isEmpty()) {
                 continue;
             }
 
-            for (Map.Entry<BlockPos, CompoundData> entry : regionBlockEntities.entrySet()) {
+            for (Map.Entry<BlockPos, ?> entry : regionBlockEntities.entrySet()) {
                 BlockPos localPos = entry.getKey();
-                CompoundData data = entry.getValue();
-                if (localPos == null || data == null) continue;
-                CompoundTag nbt = DataConverterNbt.toVanillaCompound(data);
+                CompoundTag nbt = toBlockEntityNbt(entry.getValue());
+                if (localPos == null || nbt == null) continue;
 
                 BlockPos worldPos = toWorldPos(localPos, schematic, regionName, placement, regionPlacement);
                 if (worldPos == null) continue;

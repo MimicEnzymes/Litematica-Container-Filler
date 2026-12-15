@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(ClientPacketListener.class)
 public class ClientPacketListenerMixin {
 
-    @Inject(method = "handleTagQueryPacket", at = @At("HEAD"))
+    @Inject(method = "handleTagQueryPacket", at = @At("TAIL"))
     private void onNbtQueryResponse(ClientboundTagQueryPacket packet, CallbackInfo ci) {
         if (!Configs.ENABLE_MOD.getBooleanValue() || !RealContainerCache.hasActiveConsumers()) return;
         if (RealContainerCache.canUseOpNbtQuery()) {
