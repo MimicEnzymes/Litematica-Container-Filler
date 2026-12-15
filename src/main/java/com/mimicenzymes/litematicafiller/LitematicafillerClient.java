@@ -109,7 +109,8 @@ public class LitematicafillerClient implements ClientModInitializer {
             }
         });
 
-        LevelRenderEvents.END_MAIN.register(context -> {
+        // MaLiLib uploads highlight buffers and starts its own pass after the terrain pass closes.
+        LevelRenderEvents.AFTER_RENDER_PASS.register(context -> {
             if (com.mimicenzymes.litematicafiller.config.Configs.ENABLE_MOD.getBooleanValue()
                     && (Configs.HIGHLIGHT_CONTAINERS.getBooleanValue() || com.mimicenzymes.litematicafiller.render.HighlightScanner.hasMaterialFocus())) {
                 ContainerHighlighter.onRender(context);
