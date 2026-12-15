@@ -19,6 +19,7 @@ import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.nbt.NbtList;
 import net.minecraft.nbt.NbtOps;
+import net.minecraft.network.packet.c2s.play.QueryBlockNbtC2SPacket;
 import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.screen.ScreenHandler;
 import net.minecraft.screen.slot.Slot;
@@ -26,6 +27,7 @@ import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -36,6 +38,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public class RealContainerCache {
     private static final long CACHE_TTL_MS = 300000L;
+    private static final long NBT_QUERY_TIMEOUT_MS = 5000L;
     private static final int MAX_PENDING_NBT_REQUESTS = 2048;
     private static final Map<BlockPos, Map<Integer, ItemStack>> CACHE = new ConcurrentHashMap<>();
     private static final Map<BlockPos, Set<Integer>> LOCK_CACHE = new ConcurrentHashMap<>();
@@ -62,9 +65,14 @@ public class RealContainerCache {
     private static final long ENTITY_INVALIDATION_SYNC_BLOCK_MS = 5000L;
     private static final Set<BlockPos> CONFIRMED_LARGE_BARREL_POSITIONS = ConcurrentHashMap.newKeySet();
 
-    private static final Map<BlockPos, Map<Integer, ItemStack>> NBT_QUERY_CACHE = new ConcurrentHashMap<>();
-    private static final Map<Integer, BlockPos> PENDING_NBT_REQUESTS = new ConcurrentHashMap<>();
-    private static final Map<Integer, Long> PENDING_NBT_REQUEST_TIME = new ConcurrentHashMap<>();
+    // Both transaction IDs for a double chest share a single snapshot.
+    private record NbtQuery(long requestedAt, BlockPos[] positions, NbtCompound[] replies) {
+        NbtQuery(long requestedAt, BlockPos[] positions) {
+            this(requestedAt, positions, new NbtCompound[positions.length]);
+        }
+    }
+    private record PendingReply(NbtQuery query, int index) {}
+    private static final Map<Integer, PendingReply> PENDING_NBT_REQUESTS = new HashMap<>();
     private static final Map<BlockPos, Long> LAST_REQUEST_TIME = new ConcurrentHashMap<>();
     private static int transactionCounter = 10000;
 
@@ -107,8 +115,8 @@ public class RealContainerCache {
         }
 
         if (client.world.getTime() % 100 == 0) {
-            PENDING_NBT_REQUESTS.clear();
-            PENDING_NBT_REQUEST_TIME.clear();
+            long cutoff = System.currentTimeMillis() - NBT_QUERY_TIMEOUT_MS;
+            PENDING_NBT_REQUESTS.values().removeIf(reply -> reply.query().requestedAt() < cutoff);
         }
 
         if (client.world.getTime() % 200 == 0) {
@@ -570,11 +578,7 @@ public class RealContainerCache {
     }
 
     public static Map<Integer, ItemStack> getAuthoritativeCachedItems(BlockPos pos) {
-        if (pos == null) return null;
-
-        BlockPos key = pos.toImmutable();
-        if (CACHE.containsKey(key)) return CACHE.get(key);
-        return NBT_QUERY_CACHE.get(key);
+        return pos == null ? null : CACHE.get(pos);
     }
 
     public static Map<Integer, ItemStack> getCachedItems(BlockPos pos) {
@@ -601,9 +605,6 @@ public class RealContainerCache {
                     rememberSyncedData(halves, combined);
                     return combined;
                 }
-
-                combined = combineHalves(NBT_QUERY_CACHE.get(halves[0]), NBT_QUERY_CACHE.get(halves[1]));
-                if (combined != null) return combined;
 
                 Map<Integer, ItemStack> snapshot = getSyncSnapshot(pos);
                 if (snapshot != null) {
@@ -635,7 +636,7 @@ public class RealContainerCache {
             return snapshot;
         }
 
-        return NBT_QUERY_CACHE.get(pos);
+        return null;
     }
 
     public static void requestContainerData(BlockPos pos) {
@@ -650,19 +651,14 @@ public class RealContainerCache {
         long now = System.currentTimeMillis();
         if (!hasActiveConsumers() || pos == null || now - LAST_REQUEST_TIME.getOrDefault(pos, 0L) < minIntervalMs) return;
 
-        boolean isDouble = false;
-        BlockPos[] halves = null;
-        var schematicWorld = fi.dy.masa.litematica.world.SchematicWorldHandler.getSchematicWorld();
-        if (schematicWorld != null) {
-            BlockState state = schematicWorld.getBlockState(pos);
-            halves = LitematicaContainerReader.getDoubleContainerHalves(schematicWorld, pos, state);
-            if (halves == null) {
-                halves = LitematicaContainerReader.getLargeBarrelConfirmationPair(schematicWorld, pos, state);
-            }
-            if (halves != null) isDouble = true;
-        }
+        pos = pos.toImmutable();
+        var world = MinecraftClient.getInstance().world;
+        if (world == null || !world.isChunkLoaded(pos)) return;
+        BlockState state = world.getBlockState(pos);
+        BlockPos[] halves = LitematicaContainerReader.getDoubleContainerHalves(world, pos, state);
+        boolean isDouble = halves != null;
 
-        if (preferOpQuery && requestOpNbtData(pos, halves, isDouble, now)) {
+        if (preferOpQuery && requestNbtData(pos, halves, now)) {
             return;
         }
 
@@ -683,9 +679,7 @@ public class RealContainerCache {
             rememberRequestTime(pos, halves, now);
         }
 
-        if (requestOpNbtData(pos, halves, isDouble, now)) {
-            return;
-        }
+        if (!preferOpQuery) requestNbtData(pos, halves, now);
     }
 
     private static void rememberRequestTime(BlockPos pos, BlockPos[] halves, long now) {
@@ -697,90 +691,113 @@ public class RealContainerCache {
         }
     }
 
-    private static boolean requestOpNbtData(BlockPos pos, BlockPos[] halves, boolean isDouble, long now) {
-        if (!canUseOpNbtQuery()) return false;
-
-        int requestCount = isDouble ? 2 : 1;
-        if (PENDING_NBT_REQUESTS.size() + requestCount > MAX_PENDING_NBT_REQUESTS) return false;
-
+    private static boolean requestNbtData(BlockPos pos, BlockPos[] halves, long now) {
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client.player == null || client.getNetworkHandler() == null) return false;
+        if (!canUseOpNbtQuery() || client.world == null || client.player == null || client.getNetworkHandler() == null) {
+            return false;
+        }
 
-        rememberRequestTime(pos, isDouble ? halves : null, now);
-        if (isDouble) {
-            int id1 = transactionCounter++;
-            PENDING_NBT_REQUESTS.put(id1, halves[0]);
-            PENDING_NBT_REQUEST_TIME.put(id1, now);
-            client.getNetworkHandler().sendPacket(new net.minecraft.network.packet.c2s.play.QueryBlockNbtC2SPacket(id1, halves[0]));
-
-            int id2 = transactionCounter++;
-            PENDING_NBT_REQUESTS.put(id2, halves[1]);
-            PENDING_NBT_REQUEST_TIME.put(id2, now);
-            client.getNetworkHandler().sendPacket(new net.minecraft.network.packet.c2s.play.QueryBlockNbtC2SPacket(id2, halves[1]));
+        BlockPos[] positions = halves != null ? halves : new BlockPos[]{pos};
+        var server = client.getServer();
+        // Vanilla ignores query packets without Game Master permission. Read the
+        // local world on its server thread, without loading any extra chunks.
+        if (server != null && client.isInSingleplayer() &&
+                !client.player.hasPermissionLevel(2)) {
+            var world = client.world;
+            var dimension = world.getRegistryKey();
+            NbtQuery query = new NbtQuery(now, positions);
+            rememberRequestTime(pos, halves, now);
+            server.execute(() -> {
+                var serverWorld = server.getWorld(dimension);
+                if (serverWorld == null) return;
+                for (int i = 0; i < positions.length; i++) {
+                    if (!serverWorld.isChunkLoaded(positions[i])) return;
+                    BlockEntity entity = serverWorld.getBlockEntity(positions[i]);
+                    if (entity == null) return;
+                    query.replies()[i] = entity.createNbt(serverWorld.getRegistryManager());
+                }
+                client.execute(() -> {
+                    if (client.world == world) applyNbtQuery(query);
+                });
+            });
             return true;
         }
 
-        int id = transactionCounter++;
-        PENDING_NBT_REQUESTS.put(id, pos);
-        PENDING_NBT_REQUEST_TIME.put(id, now);
-        client.getNetworkHandler().sendPacket(new net.minecraft.network.packet.c2s.play.QueryBlockNbtC2SPacket(id, pos));
+        if (PENDING_NBT_REQUESTS.size() + positions.length > MAX_PENDING_NBT_REQUESTS) {
+            return false;
+        }
+
+        NbtQuery query = new NbtQuery(now, positions);
+        rememberRequestTime(pos, halves, now);
+        for (int i = 0; i < positions.length; i++) {
+            int id = transactionCounter++;
+            PENDING_NBT_REQUESTS.put(id, new PendingReply(query, i));
+            client.getNetworkHandler().sendPacket(new QueryBlockNbtC2SPacket(id, positions[i]));
+        }
         return true;
     }
 
     public static boolean canUseOpNbtQuery() {
-        if (Configs.ENABLE_OP_NBT_QUERY.getBooleanValue()) return true;
-
-        MinecraftClient client = MinecraftClient.getInstance();
-        return client != null && client.isInSingleplayer();
+        return Configs.ENABLE_OP_NBT_QUERY.getBooleanValue() || MinecraftClient.getInstance().isInSingleplayer();
     }
 
     public static void handleNbtResponse(int transactionId, NbtCompound nbt) {
-        BlockPos pos = PENDING_NBT_REQUESTS.remove(transactionId);
-        Long requestedAt = PENDING_NBT_REQUEST_TIME.remove(transactionId);
-        if (!hasActiveConsumers()) return;
-        if (pos != null && nbt != null) {
-            MinecraftClient client = MinecraftClient.getInstance();
-            if (client.world != null) {
-                if (isStaleExternalResponse(pos, requestedAt)) {
-                    return;
-                }
+        PendingReply reply = PENDING_NBT_REQUESTS.remove(transactionId);
+        if (reply == null || nbt == null) return;
+        NbtQuery query = reply.query();
+        query.replies()[reply.index()] = nbt;
+        for (NbtCompound part : query.replies()) {
+            if (part == null) return;
+        }
+        applyNbtQuery(query);
+    }
 
-                boolean changed = false;
+    private static void applyNbtQuery(NbtQuery query) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client.world == null || !hasActiveConsumers() ||
+                System.currentTimeMillis() - query.requestedAt() > NBT_QUERY_TIMEOUT_MS) return;
+        BlockPos pos = query.positions()[0];
+        BlockState state = client.world.getBlockState(pos);
+        BlockPos[] halves = LitematicaContainerReader.getDoubleContainerHalves(client.world, pos, state);
+        if (halves == null ? query.positions().length != 1 : !Arrays.equals(halves, query.positions())) {
+            return;
+        }
+        for (BlockPos part : query.positions()) {
+            if (!client.world.isChunkLoaded(part) || !LAST_REQUEST_TIME.containsKey(part) ||
+                    hasNewerAuthoritativeCache(part, query.requestedAt()) ||
+                    wasInvalidatedAfterRequest(part, query.requestedAt())) return;
+        }
 
-                Map<Integer, ItemStack> items = parseNbtInventory(nbt, client.world.getRegistryManager());
-                NBT_QUERY_CACHE.put(pos.toImmutable(), items);
-                int inferredSlotCount = inferSlotCount(nbt, items);
-                rememberLargeBarrelIfObserved(client, pos, inferredSlotCount);
-                putSlotCount(pos, inferredSlotCount);
-                CACHE_TIME.put(pos.toImmutable(), System.currentTimeMillis());
-                rememberBlockEntityIdentity(pos, null);
-                changed = true;
-
-                if (nbt.contains("disabled_slots")) {
-                    LOCK_CACHE.put(pos.toImmutable(), parseDisabledSlots(nbt));
-                    changed = true;
-                }
-
-                BlockState state = client.world.getBlockState(pos);
-                BlockPos[] halves = LitematicaContainerReader.getDoubleContainerHalves(client.world, pos, state);
-                if (halves != null) {
-                    Map<Integer, ItemStack> combined = combineHalves(NBT_QUERY_CACHE.get(halves[0]), NBT_QUERY_CACHE.get(halves[1]));
-                    if (combined != null) {
-                        changed |= putCachedItemsIfChanged(halves[0].toImmutable(), combined);
-                        changed |= putCachedItemsIfChanged(halves[1].toImmutable(), combined);
-                        changed |= putSlotCountIfChanged(halves[0], 54);
-                        changed |= putSlotCountIfChanged(halves[1], 54);
-                        rememberSyncedData(halves, combined);
-                        rememberBlockEntityIdentity(pos, halves);
-                    }
-                }
-
-                if (changed) {
-                    cacheVersion++;
-                    clearInvalidation(pos, halves);
-                    markChanged(pos, halves);
-                }
+        var registries = client.world.getRegistryManager();
+        NbtCompound nbt = query.replies()[0];
+        Map<Integer, ItemStack> items = parseNbtInventory(nbt, registries);
+        boolean changed;
+        if (halves != null) {
+            items = combineHalves(items, parseNbtInventory(query.replies()[1], registries));
+            changed = putCachedItemsIfChanged(halves[0], items, query.requestedAt());
+            changed |= putCachedItemsIfChanged(halves[1], items, query.requestedAt());
+            changed |= putSlotCountIfChanged(halves[0], 54);
+            changed |= putSlotCountIfChanged(halves[1], 54);
+            rememberLargeBarrelIfObserved(client, pos, 54);
+            rememberSyncedData(halves, items);
+        } else {
+            // Refresh the same entry that opening a screen or predicting a fill wrote.
+            changed = putCachedItemsIfChanged(pos, items, query.requestedAt());
+            int slotCount = inferSlotCount(nbt, items);
+            rememberLargeBarrelIfObserved(client, pos, slotCount);
+            changed |= putSlotCountIfChanged(pos, slotCount);
+            if (nbt.contains("disabled_slots") || state.getBlock() instanceof net.minecraft.block.CrafterBlock) {
+                Set<Integer> locks = parseDisabledSlots(nbt);
+                changed |= !locks.equals(LOCK_CACHE.put(pos, locks));
             }
+            rememberSyncedData(pos, items);
+        }
+
+        rememberBlockEntityIdentity(pos, halves);
+        clearInvalidation(pos, halves);
+        if (changed) {
+            cacheVersion++;
+            markChanged(pos, halves);
         }
     }
 
@@ -917,9 +934,7 @@ public class RealContainerCache {
         BLOCK_ENTITY_CACHE.clear();
         INVALIDATED_ENTITY_TIME.clear();
         CHANGED_POSITIONS.clear();
-        NBT_QUERY_CACHE.clear();
         PENDING_NBT_REQUESTS.clear();
-        PENDING_NBT_REQUEST_TIME.clear();
         LAST_REQUEST_TIME.clear();
         CONFIRMED_LARGE_BARREL_POSITIONS.clear();
         ServuxSyncHandler.clearAllCachedData();
@@ -1120,29 +1135,9 @@ public class RealContainerCache {
         SLOT_COUNT_CACHE.remove(pos);
         SYNC_SNAPSHOT_CACHE.remove(pos);
         SYNC_SNAPSHOT_TIME.remove(pos);
-        NBT_QUERY_CACHE.remove(pos);
         CACHE_TIME.remove(pos);
         ServuxSyncHandler.clearCachedData(pos);
         LAST_REQUEST_TIME.remove(pos);
-    }
-
-    private static boolean isStaleExternalResponse(BlockPos pos, Long requestedAt) {
-        if (pos == null || requestedAt == null) return false;
-
-        MinecraftClient client = MinecraftClient.getInstance();
-        if (client.world != null) {
-            BlockState state = client.world.getBlockState(pos);
-            BlockPos[] halves = LitematicaContainerReader.getDoubleContainerHalves(client.world, pos, state);
-            if (halves != null) {
-                return hasNewerAuthoritativeCache(halves[0], requestedAt) ||
-                        hasNewerAuthoritativeCache(halves[1], requestedAt) ||
-                        wasInvalidatedAfterRequest(halves[0], requestedAt) ||
-                        wasInvalidatedAfterRequest(halves[1], requestedAt);
-            }
-        }
-
-        return hasNewerAuthoritativeCache(pos, requestedAt) ||
-                wasInvalidatedAfterRequest(pos, requestedAt);
     }
 
     private static boolean hasNewerAuthoritativeCache(BlockPos pos, long requestedAt) {
@@ -1166,25 +1161,15 @@ public class RealContainerCache {
         for (BlockPos half : halves) {
             if (half == null) continue;
             BlockPos key = half.toImmutable();
-            NBT_QUERY_CACHE.remove(key);
             ServuxSyncHandler.clearCachedData(key);
         }
     }
 
     private static Map<Integer, ItemStack> getLitematicaSyncedItems(BlockPos pos) {
         NbtCompound nbt = getLitematicaSyncedNbt(pos);
-        if (nbt == null) return null;
-
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client.world == null) return null;
-
-        boolean hasItems = nbt.contains("Items");
-        if (nbt.contains("disabled_slots") ||
-                client.world.getBlockState(pos).getBlock() instanceof net.minecraft.block.CrafterBlock) {
-            LOCK_CACHE.put(pos.toImmutable(), parseDisabledSlots(nbt));
-        }
-
-        return parseNbtInventory(nbt, client.world.getRegistryManager());
+        if (nbt == null || client.world == null) return null;
+        return parseInventoryAndLocks(pos, nbt, client);
     }
 
     private static Map<Integer, ItemStack> getCombinedLitematicaSyncedItems(BlockPos rightPos, BlockPos leftPos) {
@@ -1209,8 +1194,6 @@ public class RealContainerCache {
     }
 
     private static Map<Integer, ItemStack> parseInventoryAndLocks(BlockPos pos, NbtCompound nbt, MinecraftClient client) {
-        boolean hasItems = nbt.contains("Items");
-
         if (nbt.contains("disabled_slots") ||
                 client.world.getBlockState(pos).getBlock() instanceof net.minecraft.block.CrafterBlock) {
             LOCK_CACHE.put(pos.toImmutable(), parseDisabledSlots(nbt));
@@ -1344,20 +1327,24 @@ public class RealContainerCache {
     }
 
     private static void putCachedItems(BlockPos pos, Map<Integer, ItemStack> items) {
-        evictIfNeeded();
+        if (!CACHE.containsKey(pos)) evictIfNeeded();
         CACHE.put(pos, items);
         CACHE_TIME.put(pos, System.currentTimeMillis());
     }
 
     private static boolean putCachedItemsIfChanged(BlockPos pos, Map<Integer, ItemStack> items) {
-        evictIfNeeded();
-        Map<Integer, ItemStack> snapshot = copyItems(items);
+        return putCachedItemsIfChanged(pos, items, System.currentTimeMillis());
+    }
+
+    private static boolean putCachedItemsIfChanged(BlockPos pos, Map<Integer, ItemStack> items, long observedAt) {
         Map<Integer, ItemStack> previous = CACHE.get(pos);
-        boolean changed = !sameItems(previous, snapshot);
+        boolean changed = !sameItems(previous, items);
         if (changed) {
-            CACHE.put(pos, snapshot);
+            if (previous == null) evictIfNeeded();
+            CACHE.put(pos, copyItems(items));
         }
-        CACHE_TIME.put(pos, System.currentTimeMillis());
+        // A late reply must not invalidate a newer query that is still in flight.
+        CACHE_TIME.put(pos, observedAt);
         return changed;
     }
 
@@ -1402,8 +1389,7 @@ public class RealContainerCache {
         LOCK_CACHE.keySet().removeIf(pos -> !CACHE_TIME.containsKey(pos));
         SLOT_COUNT_CACHE.keySet().removeIf(pos -> !CACHE_TIME.containsKey(pos));
         SYNC_SNAPSHOT_CACHE.keySet().removeIf(pos -> !SYNC_SNAPSHOT_TIME.containsKey(pos));
-        NBT_QUERY_CACHE.keySet().removeIf(pos -> !CACHE_TIME.containsKey(pos));
-        LAST_REQUEST_TIME.keySet().removeIf(pos -> !CACHE_TIME.containsKey(pos));
+        LAST_REQUEST_TIME.values().removeIf(time -> now - time > CACHE_TTL_MS);
     }
 
     private static void evictIfNeeded() {
@@ -1432,7 +1418,6 @@ public class RealContainerCache {
         SLOT_COUNT_CACHE.remove(pos);
         SYNC_SNAPSHOT_CACHE.remove(pos);
         SYNC_SNAPSHOT_TIME.remove(pos);
-        NBT_QUERY_CACHE.remove(pos);
         LAST_REQUEST_TIME.remove(pos);
         CACHE_TIME.remove(pos);
     }
@@ -1459,15 +1444,6 @@ public class RealContainerCache {
             putSlotCount(pos, best);
             return best;
         }
-
-        Map<Integer, ItemStack> nbt = NBT_QUERY_CACHE.get(pos);
-        if (nbt != null) {
-            int inferred = inferSlotCount(nbt);
-            rememberLargeBarrelIfObserved(client, pos, inferred);
-            return inferred;
-        }
-
-        if (slotCount != null) return slotCount;
 
         Map<Integer, ItemStack> cached = CACHE.get(pos);
         if (cached != null) return inferSlotCount(cached);
