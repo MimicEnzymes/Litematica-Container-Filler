@@ -90,6 +90,8 @@
   "litematica_container_filler.config.name.containerFilterList": "コンテナフィルター一覧",
   "litematica_container_filler.config.name.toolEnabled": "コンテナツールを有効化",
   "litematica_container_filler.config.name.containerToolMode": "コンテナツールモード",
+  "litematica_container_filler.config.name.enableQsExtraction": "クイックシュルカー抽出",
+  "litematica_container_filler.config.name.enableSyncToolQsExtraction": "同期ツールのクイックシュルカー抽出",
   "litematica_container_filler.config.name.enableToolHud": "ツールHUDを有効化",
   "litematica_container_filler.config.name.containerClearOutputMode": "コンテナクリア出力",
   "litematica_container_filler.config.name.containerFilterScope": "コンテナフィルター適用先",
@@ -138,5 +140,7 @@
   "litematica_container_filler.hud.tool_action_unbound": "実行ホットキーを設定",
   "litematica_container_filler.hud.tool_switch": "\"%s\" で切替",
   "litematica_container_filler.hud.tool_close": "\"%s\" で閉じる",
-  "litematica_container_filler.hud.fixed.title": "ツール情報:"
+  "litematica_container_filler.hud.fixed.title": "ツール情報:",
+  "litematica_container_filler.config.comment.enableQsExtraction": "素材が不足したとき、インベントリ内のシュルカーボックスを開いて必要なアイテムを取り出します。この設定を無効にしても、TakeItOut による抽出は利用できます。",
+  "litematica_container_filler.config.comment.enableSyncToolQsExtraction": "有効にすると、コンテナ同期ツールでシュルカーボックスを開くか、TakeItOut を使ってテンプレートの不足アイテムを取り出せます。シュルカーボックスを開くには「クイックシュルカー抽出」も有効にしてください。\n無効にすると、同期ツールはプレイヤーのインベントリにあるアイテムだけを使用します。"
 }
