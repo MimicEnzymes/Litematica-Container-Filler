@@ -90,6 +90,8 @@
   "litematica_container_filler.config.name.containerFilterList": "Список фильтра контейнеров",
   "litematica_container_filler.config.name.toolEnabled": "Включить инструменты контейнеров",
   "litematica_container_filler.config.name.containerToolMode": "Режим инструмента контейнера",
+  "litematica_container_filler.config.name.enableQsExtraction": "Быстрое извлечение из шалкеров",
+  "litematica_container_filler.config.name.enableSyncToolQsExtraction": "Извлечение из шалкеров для синхронизации",
   "litematica_container_filler.config.name.enableToolHud": "Включить HUD инструмента",
   "litematica_container_filler.config.name.containerClearOutputMode": "Вывод очистки контейнера",
   "litematica_container_filler.config.name.containerFilterScope": "Фильтр контейнеров применяется к",
@@ -138,5 +140,7 @@
   "litematica_container_filler.hud.tool_action_unbound": "Назначьте клавишу запуска",
   "litematica_container_filler.hud.tool_switch": "Нажмите \"%s\" для переключения",
   "litematica_container_filler.hud.tool_close": "Нажмите \"%s\" для закрытия",
-  "litematica_container_filler.hud.fixed.title": "Инфо инструмента:"
+  "litematica_container_filler.hud.fixed.title": "Инфо инструмента:",
+  "litematica_container_filler.config.comment.enableQsExtraction": "Разрешает открывать шалкеровые ящики в инвентаре и извлекать нужные предметы при нехватке материалов. TakeItOut остаётся доступен, если этот параметр отключён.",
+  "litematica_container_filler.config.comment.enableSyncToolQsExtraction": "Если параметр включён, инструмент синхронизации контейнеров может открывать шалкеровые ящики или использовать TakeItOut для получения недостающих предметов из шаблона. Для открытия шалкеровых ящиков также нужно включить быстрое извлечение из шалкеров.\nЕсли параметр отключён, инструмент синхронизации использует только предметы, уже находящиеся в инвентаре игрока."
 }

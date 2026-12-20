@@ -7,6 +7,9 @@ import com.mimicenzymes.litematicafiller.core.AutoFillerStateMachine;
 import com.mimicenzymes.litematicafiller.core.InteractionTargeting;
 import com.mimicenzymes.litematicafiller.core.ItemMatcher;
 import com.mimicenzymes.litematicafiller.core.RealContainerCache;
+import com.mimicenzymes.litematicafiller.core.ShulkerStackUtils;
+import com.mimicenzymes.litematicafiller.core.ShulkerStackUtils.Extraction;
+import com.mimicenzymes.litematicafiller.core.ShulkerStackUtils.TakeItOutRequest;
 import com.mimicenzymes.litematicafiller.filter.ContainerBlockFilter;
 import com.mimicenzymes.litematicafiller.dependency.DependencyChecker;
 import com.mimicenzymes.litematicafiller.dependency.DummyExtractor;
@@ -80,10 +83,12 @@ public class ContainerToolStateMachine {
     private int packingLastTargetSlot = -1;
     private final List<Integer> packingBufferSlots = new ArrayList<>();
     private final List<ItemStack> syncNeededToFetch = new ArrayList<>();
-    private final Set<Integer> syncPendingShulkers = new LinkedHashSet<>();
+    private final Set<Integer> syncFailedShulkerSlots = new LinkedHashSet<>();
+    private int syncSourceShulkerSlot = -1;
     private int syncActiveShulkerSlot = -1;
     private int syncTakeItOutWaitTicks = 0;
     private TakeItOutRequest syncPendingTakeItOutRequest = null;
+    private boolean syncTakeItOutRequestSent = false;
     private boolean syncTakeItOutBlocked = false;
     private boolean triggerKeyHeldLastTick = false;
     private int triggerKeyHeldTicks = 0;
@@ -328,21 +333,22 @@ public class ContainerToolStateMachine {
                     return;
                 }
 
-                if (syncPendingTakeItOutRequest == null || hasTakeItOutResultArrived(client, syncPendingTakeItOutRequest)) {
-                    syncPendingTakeItOutRequest = null;
-                    syncTakeItOutWaitTicks = 0;
-                    openedByTool = false;
-                    phase = Phase.OPENING_TARGET;
-                    return;
-                }
-
-                if (++syncTakeItOutWaitTicks > 8) {
-                    syncPendingTakeItOutRequest = null;
-                    syncTakeItOutWaitTicks = 0;
+                TakeItOutRequest request = syncPendingTakeItOutRequest;
+                if (!syncTakeItOutRequestSent) {
+                    if (request.canSend(client) && TakeItOutCompat.requestStack(request.innerSlot(), request.shulkerSlot())) {
+                        syncTakeItOutRequestSent = true;
+                        return;
+                    }
                     syncTakeItOutBlocked = true;
-                    openedByTool = false;
-                    phase = Phase.OPENING_TARGET;
+                } else if (countItemInPlayerInv(client, request.requestedStack()) <= request.countBefore()) {
+                    if (++syncTakeItOutWaitTicks < ShulkerStackUtils.REQUEST_TIMEOUT_TICKS) return;
+                    syncTakeItOutBlocked = true;
                 }
+                syncPendingTakeItOutRequest = null;
+                syncTakeItOutRequestSent = false;
+                syncTakeItOutWaitTicks = 0;
+                openedByTool = false;
+                phase = Phase.OPENING_TARGET;
             }
             case OPENING_SYNC_SHULKER -> {
                 if (!openedByTool) {
@@ -372,21 +378,16 @@ public class ContainerToolStateMachine {
                     return;
                 }
 
-                extractSyncItemsFromShulker(client, handler);
+                if (!extractSyncItemsFromShulker(client, handler)) {
+                    syncFailedShulkerSlots.add(syncSourceShulkerSlot);
+                    syncFailedShulkerSlots.add(syncActiveShulkerSlot);
+                }
                 closeHandledScreen(client);
                 openedByTool = false;
                 syncActiveShulkerSlot = -1;
+                syncSourceShulkerSlot = -1;
                 uiWaitTicks = 0;
-
-                if (syncNeededToFetch.isEmpty() || hasEnoughItemsForSync(client, syncNeededToFetch)) {
-                    syncNeededToFetch.clear();
-                    syncPendingShulkers.clear();
-                    phase = Phase.OPENING_TARGET;
-                } else if (!syncPendingShulkers.isEmpty()) {
-                    phase = Phase.OPENING_SYNC_SHULKER;
-                } else {
-                    fail(client, "litematica_container_filler.message.tool_missing_items_for_sync");
-                }
+                phase = syncNeededToFetch.isEmpty() ? Phase.OPENING_TARGET : Phase.OPENING_SYNC_SHULKER;
             }
             case OPENING_PACK_SHULKER -> {
                 if (!openedByTool) {
@@ -730,37 +731,32 @@ public class ContainerToolStateMachine {
     }
 
     private boolean prepareSyncShulkerExtraction(Minecraft client, AbstractContainerMenu handler, List<ItemStack> neededToFetch) {
-        if (!canUseSyncShulkerExtraction()) {
-            return false;
-        }
+        if (!Configs.ENABLE_SYNC_TOOL_QS_EXTRACTION.getBooleanValue()) return false;
         if (!handler.getCarried().isEmpty()) {
             send(client, "litematica_container_filler.message.cursor_stuck");
             return false;
         }
-
-        if (tryStartSyncTakeItOutFetch(client, neededToFetch)) {
-            RealContainerCache.updateFromHandler(client, handler);
-            closeHandledScreen(client);
-            openedByTool = false;
-            uiWaitTicks = 0;
-            phase = Phase.WAITING_SYNC_TAKEITOUT;
-            return true;
-        }
+        Extraction next = ShulkerStackUtils.findExtraction(client, neededToFetch,
+                !syncTakeItOutBlocked && TakeItOutCompat.canRequestStack(), canOpenShulkerUi(),
+                syncFailedShulkerSlots, Set.of());
+        if (next == null) return false;
 
         syncNeededToFetch.clear();
-        syncNeededToFetch.addAll(copyNonEmpty(neededToFetch));
-        syncPendingShulkers.clear();
-        syncPendingShulkers.addAll(findShulkersContaining(client, syncNeededToFetch));
-        if (syncPendingShulkers.isEmpty()) {
-            return false;
+        if (next.usesTakeItOut()) {
+            int slot = ShulkerStackUtils.isolateSingleShulker(client, next.shulkerSlot(), Set.of());
+            if (slot < 0) return false;
+            syncPendingTakeItOutRequest = new TakeItOutRequest(slot, next.innerSlot(), next.stack(),
+                    countItemInPlayerInv(client, next.stack()));
+            phase = Phase.WAITING_SYNC_TAKEITOUT;
+        } else {
+            syncNeededToFetch.addAll(neededToFetch);
+            syncSourceShulkerSlot = next.shulkerSlot();
+            phase = Phase.OPENING_SYNC_SHULKER;
         }
-
         RealContainerCache.updateFromHandler(client, handler);
         closeHandledScreen(client);
         openedByTool = false;
-        syncActiveShulkerSlot = -1;
         uiWaitTicks = 0;
-        phase = Phase.OPENING_SYNC_SHULKER;
         send(client, "litematica_container_filler.message.tool_sync_fetching_shulker");
         return true;
     }
@@ -796,7 +792,7 @@ public class ContainerToolStateMachine {
         }
 
         packingCapacity = getShulkerCapacityForItem(client.player.getInventory().getItem(packingShulkerSlot), sourceStack);
-        if (!isolateStackedPackingShulker(client, handler)) {
+        if (!isolateStackedPackingShulker(client)) {
             fail(client, "litematica_container_filler.message.tool_pack_no_inventory_space");
             return true;
         }
@@ -865,15 +861,28 @@ public class ContainerToolStateMachine {
     }
 
     private void openSyncShulkerOrTimeout(Minecraft client) {
-        if (syncActiveShulkerSlot < 0) {
-            if (syncPendingShulkers.isEmpty()) {
+        if (syncSourceShulkerSlot < 0) {
+            Extraction next = ShulkerStackUtils.findExtraction(client, syncNeededToFetch,
+                    false, canOpenShulkerUi(), syncFailedShulkerSlots, Set.of());
+            if (next == null) {
                 fail(client, "litematica_container_filler.message.tool_missing_items_for_sync");
                 return;
             }
-            syncActiveShulkerSlot = syncPendingShulkers.iterator().next();
-            syncPendingShulkers.remove(syncActiveShulkerSlot);
+            syncSourceShulkerSlot = next.shulkerSlot();
         }
-
+        if (syncActiveShulkerSlot < 0) {
+            syncActiveShulkerSlot = ShulkerStackUtils.isolateSingleShulker(client, syncSourceShulkerSlot, Set.of());
+            if (syncActiveShulkerSlot < 0) {
+                fail(client, "litematica_container_filler.message.inventory_full_cannot_extract");
+                return;
+            }
+            if (ClickPacketRateLimiter.hasPendingPackets()) return;
+        }
+        ItemStack box = client.player.getInventory().getItem(syncActiveShulkerSlot);
+        if (!isShulkerBox(box) || box.getCount() != 1) {
+            fail(client, "litematica_container_filler.message.tool_missing_items_for_sync");
+            return;
+        }
         openedByTool = true;
         uiWaitTicks = 0;
         if (getQuickShulkerOpenMode() == QuickShulkerOpenMode.SIMULATE_CLICK) {
@@ -883,8 +892,8 @@ public class ContainerToolStateMachine {
         }
     }
 
-    private void extractSyncItemsFromShulker(Minecraft client, AbstractContainerMenu handler) {
-        if (syncNeededToFetch.isEmpty()) return;
+    private boolean extractSyncItemsFromShulker(Minecraft client, AbstractContainerMenu handler) {
+        boolean extracted = false;
 
         Map<StrictItemStackKey, Integer> missing = new LinkedHashMap<>();
         Map<StrictItemStackKey, ItemStack> prototypes = new LinkedHashMap<>();
@@ -930,14 +939,12 @@ public class ContainerToolStateMachine {
                 }
             }
 
-            missing.put(key, Math.max(0, remaining - amountToTake));
-            if (amountToTake > partialSpace) {
-                remainingEmptySlots = Math.max(0, remainingEmptySlots - 1);
-                int overflow = amountToTake - partialSpace;
-                partialSpaces.put(key, Math.max(0, slotStack.getMaxStackSize() - overflow));
-            } else {
-                partialSpaces.put(key, Math.max(0, partialSpace - amountToTake));
-            }
+            int moved = amountAvailable - slot.getItem().getCount();
+            if (moved <= 0) continue;
+            extracted = true;
+            missing.put(key, Math.max(0, remaining - moved));
+            remainingEmptySlots = countEmptyPlayerSlots(client);
+            partialSpaces = getPlayerPartialSpaces(client);
         }
 
         syncNeededToFetch.clear();
@@ -948,6 +955,7 @@ public class ContainerToolStateMachine {
             stack.setCount(count);
             syncNeededToFetch.add(stack);
         }
+        return extracted;
     }
 
     private void stashPackedStackIntoShulker(Minecraft client, AbstractContainerMenu handler) {
@@ -993,10 +1001,6 @@ public class ContainerToolStateMachine {
         return null;
     }
 
-    private boolean hasEnoughItemsForSync(Minecraft client, AbstractContainerMenu handler, List<Slot> containerSlots) {
-        return computeNeededItemsForSync(client, handler, containerSlots).isEmpty();
-    }
-
     private List<ItemStack> computeNeededItemsForSync(Minecraft client, AbstractContainerMenu handler, List<Slot> containerSlots) {
         Map<StrictItemStackKey, Integer> available = getAvailableInventoryItems(client);
         Map<StrictItemStackKey, Integer> needed = new LinkedHashMap<>();
@@ -1025,18 +1029,6 @@ public class ContainerToolStateMachine {
         return result;
     }
 
-    private boolean hasEnoughItemsForSync(Minecraft client, List<ItemStack> needed) {
-        Map<StrictItemStackKey, Integer> available = getAvailableInventoryItems(client);
-        for (ItemStack stack : needed) {
-            if (stack.isEmpty()) continue;
-            StrictItemStackKey key = new StrictItemStackKey(stack);
-            if (available.getOrDefault(key, 0) < stack.getCount()) {
-                return false;
-            }
-        }
-        return true;
-    }
-
     private Map<StrictItemStackKey, Integer> getAvailableInventoryItems(Minecraft client) {
         Map<StrictItemStackKey, Integer> available = new HashMap<>();
         for (int i = 0; i < 36; i++) {
@@ -1057,42 +1049,6 @@ public class ContainerToolStateMachine {
         StrictItemStackKey key = new StrictItemStackKey(stack);
         counts.put(key, counts.getOrDefault(key, 0) + count);
         prototypes.putIfAbsent(key, stack.copy());
-    }
-
-    private List<ItemStack> copyNonEmpty(List<ItemStack> stacks) {
-        List<ItemStack> copy = new ArrayList<>();
-        for (ItemStack stack : stacks) {
-            if (!stack.isEmpty()) {
-                copy.add(stack.copy());
-            }
-        }
-        return copy;
-    }
-
-    private Set<Integer> findShulkersContaining(Minecraft client, List<ItemStack> needed) {
-        Set<Integer> slots = new LinkedHashSet<>();
-        if (!canOpenShulkerUi()) return slots;
-
-        for (ItemStack req : needed) {
-            int amountToFind = req.getCount();
-            for (int i = 0; i < 36; i++) {
-                if (amountToFind <= 0) break;
-
-                ItemStack shulker = client.player.getInventory().getItem(i);
-                if (!isShulkerBox(shulker)) continue;
-
-                ItemContainerContents component = shulker.get(DataComponents.CONTAINER);
-                if (component == null) continue;
-
-                for (ItemStack inner : component.itemCopies().toList()) {
-                    if (ItemMatcher.isSameItem(inner, req)) {
-                        slots.add(i);
-                        amountToFind -= inner.getCount();
-                    }
-                }
-            }
-        }
-        return slots;
     }
 
     Map<Integer, ItemStack> readContainerSlots(AbstractContainerMenu handler, Minecraft client) {
@@ -1206,16 +1162,6 @@ public class ContainerToolStateMachine {
             if (slot.container == client.player.getInventory() && ItemMatcher.isSameItem(slot.getItem(), target)) {
                 return uiSlot(handler, slot);
             }
-        }
-        return -1;
-    }
-
-    private int findEmptyPlayerSlot(Minecraft client) {
-        for (int i = 9; i < 36; i++) {
-            if (client.player.getInventory().getItem(i).isEmpty()) return i;
-        }
-        for (int i = 0; i < 9; i++) {
-            if (client.player.getInventory().getItem(i).isEmpty()) return i;
         }
         return -1;
     }
@@ -1340,35 +1286,9 @@ public class ContainerToolStateMachine {
         return true;
     }
 
-    private boolean isolateStackedPackingShulker(Minecraft client, AbstractContainerMenu handler) {
-        ItemStack shulker = client.player.getInventory().getItem(packingShulkerSlot);
-        if (!isShulkerBox(shulker) || shulker.getCount() <= 1) return true;
-        if (!handler.getCarried().isEmpty()) return false;
-
-        int isolatedPlayerSlot = -1;
-        for (int playerSlot : findEmptyPlayerSlots(client, packingShulkerSlot)) {
-            isolatedPlayerSlot = playerSlot;
-            break;
-        }
+    private boolean isolateStackedPackingShulker(Minecraft client) {
+        int isolatedPlayerSlot = ShulkerStackUtils.isolateSingleShulker(client, packingShulkerSlot, Set.of());
         if (isolatedPlayerSlot < 0) return false;
-
-        int sourceUiSlot = getPlayerinventoryMenuSlot(handler, client, packingShulkerSlot);
-        int isolatedUiSlot = getPlayerinventoryMenuSlot(handler, client, isolatedPlayerSlot);
-        if (sourceUiSlot < 0 || isolatedUiSlot < 0) return false;
-
-        int syncId = handler.containerId;
-        client.gameMode.handleContainerInput(syncId, sourceUiSlot, 0, ContainerInput.PICKUP, client.player);
-        client.gameMode.handleContainerInput(syncId, isolatedUiSlot, 1, ContainerInput.PICKUP, client.player);
-        client.gameMode.handleContainerInput(syncId, sourceUiSlot, 0, ContainerInput.PICKUP, client.player);
-
-        if (!handler.getCarried().isEmpty()) {
-            client.gameMode.handleContainerInput(syncId, sourceUiSlot, 0, ContainerInput.PICKUP, client.player);
-            return false;
-        }
-
-        ItemStack isolated = client.player.getInventory().getItem(isolatedPlayerSlot);
-        if (!isShulkerBox(isolated)) return false;
-
         packingShulkerSlot = isolatedPlayerSlot;
         return true;
     }
@@ -1445,71 +1365,9 @@ public class ContainerToolStateMachine {
         return QuickShulkerOpenMode.INVOKE;
     }
 
-    private boolean canUseSyncShulkerExtraction() {
-        if (!Configs.ENABLE_SYNC_TOOL_QS_EXTRACTION.getBooleanValue() || !Configs.ENABLE_QS_EXTRACTION.getBooleanValue()) {
-            return false;
-        }
-        return TakeItOutCompat.canRequestStack() || canOpenShulkerUi();
-    }
-
     private boolean canOpenShulkerUi() {
         if (!Configs.ENABLE_QS_EXTRACTION.getBooleanValue()) return false;
         return getQuickShulkerOpenMode() == QuickShulkerOpenMode.SIMULATE_CLICK || DependencyChecker.HAS_QUICK_SHULKER;
-    }
-
-    private boolean tryStartSyncTakeItOutFetch(Minecraft client, List<ItemStack> needed) {
-        if (!Configs.ENABLE_SYNC_TOOL_QS_EXTRACTION.getBooleanValue() || !Configs.ENABLE_QS_EXTRACTION.getBooleanValue()) return false;
-        if (!TakeItOutCompat.canRequestStack()) return false;
-        if (syncTakeItOutBlocked) return false;
-        if (findEmptyPlayerSlot(client) < 0) return false;
-
-        TakeItOutRequest request = findTakeItOutRequest(client, needed);
-        if (request == null || !TakeItOutCompat.requestStack(request.innerSlot(), request.shulkerSlot())) {
-            return false;
-        }
-
-        syncPendingTakeItOutRequest = request;
-        syncTakeItOutWaitTicks = 0;
-        send(client, "litematica_container_filler.message.tool_sync_fetching_shulker");
-        return true;
-    }
-
-    private boolean hasTakeItOutResultArrived(Minecraft client, TakeItOutRequest request) {
-        if (request == null || request.requestedStack().isEmpty()) return true;
-        if (countItemInPlayerInv(client, request.requestedStack()) > request.countBefore()) return true;
-
-        ItemStack shulker = client.player.getInventory().getItem(request.shulkerSlot());
-        if (!isShulkerBox(shulker)) return true;
-
-        ItemContainerContents component = shulker.get(DataComponents.CONTAINER);
-        if (component == null) return true;
-
-        List<ItemStack> innerStacks = component.itemCopies().toList();
-        if (request.innerSlot() < 0 || request.innerSlot() >= innerStacks.size()) return true;
-
-        ItemStack inner = innerStacks.get(request.innerSlot());
-        return inner.isEmpty() || !ItemMatcher.isSameItem(inner, request.requestedStack());
-    }
-
-    private TakeItOutRequest findTakeItOutRequest(Minecraft client, List<ItemStack> needed) {
-        for (ItemStack req : needed) {
-            for (int shulkerSlot = 0; shulkerSlot < 36; shulkerSlot++) {
-                ItemStack shulker = client.player.getInventory().getItem(shulkerSlot);
-                if (!isShulkerBox(shulker)) continue;
-
-                ItemContainerContents component = shulker.get(DataComponents.CONTAINER);
-                if (component == null) continue;
-
-                List<ItemStack> innerStacks = component.itemCopies().toList();
-                for (int innerSlot = 0; innerSlot < innerStacks.size(); innerSlot++) {
-                    ItemStack inner = innerStacks.get(innerSlot);
-                    if (ItemMatcher.isSameItem(inner, req)) {
-                        return new TakeItOutRequest(shulkerSlot, innerSlot, req.copy(), countItemInPlayerInv(client, req));
-                    }
-                }
-            }
-        }
-        return null;
     }
 
     private ContainerClearOutputMode getClearOutputMode() {
@@ -1588,10 +1446,12 @@ public class ContainerToolStateMachine {
         packingLastTargetSlot = -1;
         packingBufferSlots.clear();
         syncNeededToFetch.clear();
-        syncPendingShulkers.clear();
+        syncFailedShulkerSlots.clear();
+        syncSourceShulkerSlot = -1;
         syncActiveShulkerSlot = -1;
         syncTakeItOutWaitTicks = 0;
         syncPendingTakeItOutRequest = null;
+        syncTakeItOutRequestSent = false;
         syncTakeItOutBlocked = false;
         currentOperationContinuous = false;
         ClickPacketRateLimiter.setOperationActive(AutoFillerStateMachine.getInstance().isWorking());
@@ -1661,9 +1521,6 @@ public class ContainerToolStateMachine {
         public int hashCode() {
             return ItemMatcher.matchingHash(this.stack);
         }
-    }
-
-    private record TakeItOutRequest(int shulkerSlot, int innerSlot, ItemStack requestedStack, int countBefore) {
     }
 }
 
