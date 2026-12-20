@@ -90,6 +90,8 @@
   "litematica_container_filler.config.name.containerFilterList": "Container Filter List",
   "litematica_container_filler.config.name.toolEnabled": "Enable Container Tools",
   "litematica_container_filler.config.name.containerToolMode": "Container Tool Mode",
+  "litematica_container_filler.config.name.enableQsExtraction": "Quick Shulker Extraction",
+  "litematica_container_filler.config.name.enableSyncToolQsExtraction": "Sync Tool Quick Shulker Extraction",
   "litematica_container_filler.config.name.enableToolHud": "Enable Tool HUD",
   "litematica_container_filler.config.name.containerClearOutputMode": "Clear Container Output",
   "litematica_container_filler.config.name.containerFilterScope": "Container Filter Applies To",
@@ -138,5 +140,7 @@
   "litematica_container_filler.hud.tool_action_unbound": "Set an execute hotkey",
   "litematica_container_filler.hud.tool_switch": "Press \"%s\" to switch",
   "litematica_container_filler.hud.tool_close": "Press \"%s\" to close",
-  "litematica_container_filler.hud.fixed.title": "Tool Info:"
+  "litematica_container_filler.hud.fixed.title": "Tool Info:",
+  "litematica_container_filler.config.comment.enableQsExtraction": "Allow opening Shulker Boxes in your inventory to extract required items when materials run out. TakeItOut extraction remains available when this option is disabled.",
+  "litematica_container_filler.config.comment.enableSyncToolQsExtraction": "When enabled, the Sync Container tool may open Shulker Boxes or use TakeItOut to fetch missing template items. Opening Shulker Boxes also requires Quick Shulker Extraction to be enabled.\nWhen disabled, Sync Container only uses items already in the player inventory."
 }
