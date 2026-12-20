@@ -3,6 +3,8 @@ package com.mimicenzymes.litematicafiller.core;
 import com.mimicenzymes.litematicafiller.tool.BatchController;
 import com.mimicenzymes.litematicafiller.config.Configs;
 import com.mimicenzymes.litematicafiller.config.QuickShulkerOpenMode;
+import com.mimicenzymes.litematicafiller.core.ShulkerStackUtils.Extraction;
+import com.mimicenzymes.litematicafiller.core.ShulkerStackUtils.TakeItOutRequest;
 import com.mimicenzymes.litematicafiller.dependency.DependencyChecker;
 import com.mimicenzymes.litematicafiller.dependency.DummyExtractor;
 import com.mimicenzymes.litematicafiller.dependency.IShulkerExtractor;
@@ -112,16 +114,17 @@ public class AutoFillerStateMachine {
     private boolean yieldTick = false;
 
     private int activeShulkerSlot = -1;
+    private int activeShulkerSourceSlot = -1;
+    private boolean takeItOutBlockedForTask = false;
     private int stashShulkerSlot = -1;
     private int stashItemSlot = -1;
-    private TakeItOutRequest pendingTakeItOutRequest = null;
 
     private final Set<StrictItemStackKey> borrowedItems = new HashSet<>();
     private final Map<StrictItemStackKey, Integer> stashedItemCounts = new HashMap<>();
     private final Map<StrictItemStackKey, OrderlyStoredItem> orderlyStoredItems = new HashMap<>();
 
     private final Set<Integer> openedShulkerSlots = new LinkedHashSet<>();
-    private final Map<Integer, Set<Item>> shulkerMisses = new HashMap<>();
+    private final Set<Integer> failedShulkerSlots = new HashSet<>();
     private final Map<BlockPos, Set<Item>> failedContainers = new ConcurrentHashMap<>();
     private final Map<BlockPos, Long> missingMaterialMarkers = new ConcurrentHashMap<>();
     private final Map<BlockPos, Long> recentFillingMarkers = new ConcurrentHashMap<>();
@@ -138,34 +141,9 @@ public class AutoFillerStateMachine {
 
     private final IShulkerExtractor shulkerExtractor;
 
-    private record TakeItOutRequest(int shulkerSlot, int innerSlot, ItemStack requestedStack, int countBefore) {
-    }
-
     private record OrderlyStoredItem(ItemStack stack, int sourceShulkerSlot, long lastUseTime) {
         OrderlyStoredItem touch() {
             return new OrderlyStoredItem(stack.copy(), sourceShulkerSlot, System.currentTimeMillis());
-        }
-    }
-
-    private record ShulkerFetchCandidate(int slot, Map<StrictItemStackKey, Integer> available, int matchingStacks) {
-        int scoreAgainst(Map<StrictItemStackKey, Integer> remaining) {
-            int score = 0;
-            for (Map.Entry<StrictItemStackKey, Integer> entry : available.entrySet()) {
-                int needed = remaining.getOrDefault(entry.getKey(), 0);
-                if (needed > 0) {
-                    score += Math.min(entry.getValue(), needed);
-                }
-            }
-            return score;
-        }
-
-        void consumeFrom(Map<StrictItemStackKey, Integer> remaining) {
-            for (Map.Entry<StrictItemStackKey, Integer> entry : available.entrySet()) {
-                int needed = remaining.getOrDefault(entry.getKey(), 0);
-                if (needed > 0) {
-                    remaining.put(entry.getKey(), Math.max(0, needed - entry.getValue()));
-                }
-            }
         }
     }
 
@@ -198,17 +176,6 @@ public class AutoFillerStateMachine {
 
     private static Iterable<ItemStack> containerStacks(ItemContainerContents component) {
         return () -> component.allItemsCopyStream().iterator();
-    }
-
-    private static ItemStack getContainerStackAt(ItemContainerContents component, int targetIndex) {
-        if (component == null || targetIndex < 0) return ItemStack.EMPTY;
-
-        int index = 0;
-        for (ItemStack stack : containerStacks(component)) {
-            if (index == targetIndex) return stack;
-            index++;
-        }
-        return ItemStack.EMPTY;
     }
 
     private void changePhase(Phase newPhase) {
@@ -689,7 +656,7 @@ public class AutoFillerStateMachine {
         for (int i = 0; i < 36; i++) {
             if (i == itemSlot) continue;
             ItemStack shulker = client.player.getInventory().getItem(i);
-            if (!isShulkerBox(shulker)) continue;
+            if (!isShulkerBox(shulker) || shulker.getCount() > 1) continue;
 
             ItemContainerContents c = shulker.get(DataComponents.CONTAINER);
             if (c == null) return i;
@@ -711,7 +678,7 @@ public class AutoFillerStateMachine {
         if (shulkerSlot < 0 || shulkerSlot >= 36 || shulkerSlot == itemSlot) return false;
 
         ItemStack shulker = client.player.getInventory().getItem(shulkerSlot);
-        if (!isShulkerBox(shulker)) return false;
+        if (!isShulkerBox(shulker) || shulker.getCount() > 1) return false;
 
         ItemContainerContents c = shulker.get(DataComponents.CONTAINER);
         if (c == null) return true;
@@ -835,7 +802,8 @@ public class AutoFillerStateMachine {
                 if (currentTask == null) return;
                 borrowedItems.clear();
                 openedShulkerSlots.clear();
-                shulkerMisses.clear();
+                failedShulkerSlots.clear();
+                takeItOutBlockedForTask = false;
                 consecutiveFailures = 0;
                 movesThisTask = 0;
                 cursorStuckAttempts = 0;
@@ -929,10 +897,10 @@ public class AutoFillerStateMachine {
                     if (!inGui) {
                         if (!guiOpenedForPhase) {
                             if (pendingShulkers.isEmpty()) {
-                                changePhase(Phase.FILLING);
+                                checkAndStartGatheringOrFilling(client);
                             } else {
                                 openShulkerBox(client, pendingShulkers.poll());
-                                guiOpenedForPhase = true;
+                                guiOpenedForPhase = currentPhase == Phase.GATHERING && silentlyExtracting;
                             }
                         } else if (passiveScreenOpen) {
                             yieldTick = true;
@@ -1079,14 +1047,22 @@ public class AutoFillerStateMachine {
         pendingShulkers.clear();
         List<ItemStack> needed = computeNeededToFetch(client);
         if (!needed.isEmpty()) {
-            if (tryTakeItOutFetch(client, needed)) {
-                changePhase(Phase.GATHERING);
-                return;
-            }
-
-            Set<Integer> shulkers = findShulkersContaining(client, needed);
-            if (!shulkers.isEmpty()) {
-                pendingShulkers.addAll(shulkers);
+            Extraction next = ShulkerStackUtils.findExtraction(client, needed,
+                    !takeItOutBlockedForTask && TakeItOutCompat.canRequestStack(), canOpenShulkerUi(),
+                    failedShulkerSlots, blacklistedSlots);
+            if (next != null) {
+                if (next.usesTakeItOut()) {
+                    int slot = ShulkerStackUtils.isolateSingleShulker(client, next.shulkerSlot(), blacklistedSlots);
+                    if (slot < 0) {
+                        abortTask(client, "litematica_container_filler.message.inventory_full_cannot_extract", true, false);
+                        return;
+                    }
+                    TakeItOutRequest request = new TakeItOutRequest(slot, next.innerSlot(), next.stack(),
+                            countItemInPlayerInv(client, next.stack()));
+                    actionQueue.add(() -> sendTakeItOutRequestWhenReady(client, request));
+                } else {
+                    pendingShulkers.add(next.shulkerSlot());
+                }
                 changePhase(Phase.GATHERING);
                 return;
             } else {
@@ -1257,65 +1233,6 @@ public class AutoFillerStateMachine {
         });
     }
 
-    private Set<Integer> findShulkersContaining(Minecraft client, List<ItemStack> needed) {
-        Set<Integer> slots = new LinkedHashSet<>();
-        if (!canOpenShulkerUi() || client.player == null || needed.isEmpty()) return slots;
-
-        Map<StrictItemStackKey, Integer> remaining = new HashMap<>();
-        for (ItemStack req : needed) {
-            if (!req.isEmpty()) {
-                remaining.merge(new StrictItemStackKey(req), req.getCount(), Integer::sum);
-            }
-        }
-        if (remaining.isEmpty()) return slots;
-
-        List<ShulkerFetchCandidate> candidates = new ArrayList<>();
-        for (int i = 0; i < 36; i++) {
-            ItemStack s = client.player.getInventory().getItem(i);
-            if (!(s.getItem() instanceof BlockItem bi) || !(bi.getBlock() instanceof ShulkerBoxBlock)) continue;
-
-            ItemContainerContents c = s.get(DataComponents.CONTAINER);
-            if (c == null) continue;
-
-            Map<StrictItemStackKey, Integer> available = new HashMap<>();
-            int matchingStacks = 0;
-            for (ItemStack inner : containerStacks(c)) {
-                if (inner.isEmpty()) continue;
-                for (ItemStack req : needed) {
-                    if (shulkerMisses.containsKey(i) && shulkerMisses.get(i).contains(req.getItem())) continue;
-                    if (ItemMatcher.isSameItem(inner, req)) {
-                        available.merge(new StrictItemStackKey(req), inner.getCount(), Integer::sum);
-                        matchingStacks++;
-                        break;
-                    }
-                }
-            }
-            if (!available.isEmpty()) {
-                candidates.add(new ShulkerFetchCandidate(i, available, matchingStacks));
-            }
-        }
-
-        while (!candidates.isEmpty() && remaining.values().stream().anyMatch(v -> v > 0)) {
-            ShulkerFetchCandidate best = null;
-            int bestScore = 0;
-            for (ShulkerFetchCandidate candidate : candidates) {
-                int score = candidate.scoreAgainst(remaining);
-                if (score > bestScore
-                        || (score == bestScore && best != null && candidate.matchingStacks() > best.matchingStacks())
-                        || (score == bestScore && best != null && candidate.matchingStacks() == best.matchingStacks() && candidate.slot() < best.slot())) {
-                    best = candidate;
-                    bestScore = score;
-                }
-            }
-            if (best == null || bestScore <= 0) break;
-
-            slots.add(best.slot());
-            best.consumeFrom(remaining);
-            candidates.remove(best);
-        }
-        return slots;
-    }
-
     private void openTargetContainer(Minecraft client, BlockPos pos) {
         if (currentTask != null && (!currentTask.forcedManual || BatchController.get().active()) && !isTargetReachable(client, pos)) {
             AreaScanner.clearAttemptCooldown(pos);
@@ -1341,9 +1258,17 @@ public class AutoFillerStateMachine {
     }
 
     private void openShulkerBox(Minecraft client, int slot) {
+        int openSlot = ShulkerStackUtils.isolateSingleShulker(client, slot, blacklistedSlots);
+        if (openSlot < 0) {
+            abortTask(client, "litematica_container_filler.message.inventory_full_cannot_extract", true, false);
+            return;
+        }
+
         silentlyExtracting = true;
-        activeShulkerSlot = slot;
-        openedShulkerSlots.add(slot);
+        activeShulkerSlot = openSlot;
+        activeShulkerSourceSlot = openSlot == slot ? -1 : slot;
+        openedShulkerSlots.add(openSlot);
+        if (currentPhase == Phase.STASHING) stashShulkerSlot = openSlot;
 
         if (currentPhase == Phase.STASHING) {
             sendFeedback(client, Component.translatable("litematica_container_filler.message.opening_shulker_stash").getString(), true);
@@ -1353,13 +1278,24 @@ public class AutoFillerStateMachine {
             sendFeedback(client, Component.translatable("litematica_container_filler.message.opening_shulker_extract").getString(), true);
         }
 
-        actionQueue.add(() -> openQueuedShulker(client, slot));
+        actionQueue.add(() -> openQueuedShulkerWhenReady(client, openSlot));
         uiWaitTimer = 0;
         actionQueue.add(this::waitForUi);
         actionQueue.add(() -> actionWaitTicks = getDelay(1));
     }
 
-    private void openQueuedShulker(Minecraft client, int slot) {
+    private void openQueuedShulkerWhenReady(Minecraft client, int slot) {
+        if (ClickPacketRateLimiter.hasPendingPackets()) {
+            actionQueue.addFirst(() -> openQueuedShulkerWhenReady(client, slot));
+            yieldTick = true;
+            return;
+        }
+        ItemStack box = client.player.getInventory().getItem(slot);
+        if (!isShulkerBox(box) || box.getCount() != 1) {
+            actionQueue.clear();
+            abortTask(client, "litematica_container_filler.message.container_timeout", false, false);
+            return;
+        }
         if (getQuickShulkerOpenMode() == QuickShulkerOpenMode.SIMULATE_CLICK) {
             simulateOpenShulkerClick(client, slot);
         } else {
@@ -1378,18 +1314,9 @@ public class AutoFillerStateMachine {
         return LitematicaContainerReader.getIgnoredSlots(currentTask.targetPos, client.level.registryAccess());
     }
 
-    private boolean canUseShulkerExtraction() {
-        if (!Configs.ENABLE_QS_EXTRACTION.getBooleanValue()) return false;
-        return canUseTakeItOut() || canOpenShulkerUi();
-    }
-
     private boolean canOpenShulkerUi() {
         if (!Configs.ENABLE_QS_EXTRACTION.getBooleanValue()) return false;
         return getQuickShulkerOpenMode() == QuickShulkerOpenMode.SIMULATE_CLICK || DependencyChecker.HAS_QUICK_SHULKER;
-    }
-
-    private boolean canUseTakeItOut() {
-        return Configs.ENABLE_QS_EXTRACTION.getBooleanValue() && TakeItOutCompat.canRequestStack();
     }
 
     private QuickShulkerOpenMode getQuickShulkerOpenMode() {
@@ -1435,86 +1362,34 @@ public class AutoFillerStateMachine {
         return playerSlot < 9 ? playerSlot + 36 : playerSlot;
     }
 
-    private boolean tryTakeItOutFetch(Minecraft client, List<ItemStack> needed) {
-        if (!canUseTakeItOut() || client.player == null) return false;
-
-        if (pendingTakeItOutRequest != null) {
-            if (!hasTakeItOutResultArrived(client, pendingTakeItOutRequest)) {
-                actionQueue.add(() -> actionWaitTicks = getDelay(2));
-                actionQueue.add(() -> {
-                    pendingTakeItOutRequest = null;
-                    if (currentTask != null) checkAndStartGatheringOrFilling(client);
-                });
-                return true;
-            }
-            recordOrderlyStoredItem(pendingTakeItOutRequest.requestedStack(), pendingTakeItOutRequest.shulkerSlot());
-            pendingTakeItOutRequest = null;
+    private void sendTakeItOutRequestWhenReady(Minecraft client, TakeItOutRequest request) {
+        if (ClickPacketRateLimiter.hasPendingPackets()) {
+            actionQueue.addFirst(() -> sendTakeItOutRequestWhenReady(client, request));
+            yieldTick = true;
+            return;
         }
-
-        if (findEmptyPlayerSlot(client) == -1) {
-            return false;
+        if (!request.canSend(client) || !TakeItOutCompat.requestStack(request.innerSlot(), request.shulkerSlot())) {
+            takeItOutBlockedForTask = true;
+            checkAndStartGatheringOrFilling(client);
+            return;
         }
-
-        TakeItOutRequest request = findTakeItOutRequest(client, needed);
-        if (request == null) return false;
-
-        if (!TakeItOutCompat.requestStack(request.innerSlot(), request.shulkerSlot())) {
-            return false;
-        }
-
-        pendingTakeItOutRequest = request;
         sendFeedback(client, Component.translatable("litematica_container_filler.message.takeitout_extract").getString(), true);
-        actionQueue.add(() -> actionWaitTicks = getDelay(3));
-        actionQueue.add(() -> {
-            if (currentTask != null) checkAndStartGatheringOrFilling(client);
-        });
-        return true;
+        actionWaitTicks = getDelay(3);
+        actionQueue.addFirst(() -> waitForTakeItOut(client, request, ShulkerStackUtils.REQUEST_TIMEOUT_TICKS));
+        yieldTick = true;
     }
 
-    private boolean hasTakeItOutResultArrived(Minecraft client, TakeItOutRequest request) {
-        if (request == null || request.requestedStack().isEmpty()) return true;
-        if (countItemInPlayerInv(client, request.requestedStack()) > request.countBefore()) return true;
-
-        ItemStack shulker = client.player.getInventory().getItem(request.shulkerSlot());
-        if (!(shulker.getItem() instanceof BlockItem bi) || !(bi.getBlock() instanceof ShulkerBoxBlock)) {
-            return true;
+    private void waitForTakeItOut(Minecraft client, TakeItOutRequest request, int ticksLeft) {
+        if (countItemInPlayerInv(client, request.requestedStack()) > request.countBefore()) {
+            recordOrderlyStoredItem(request.requestedStack(), request.shulkerSlot());
+        } else if (ticksLeft > 1) {
+            actionQueue.addFirst(() -> waitForTakeItOut(client, request, ticksLeft - 1));
+            yieldTick = true;
+            return;
+        } else {
+            takeItOutBlockedForTask = true;
         }
-
-        ItemContainerContents component = shulker.get(DataComponents.CONTAINER);
-        if (component == null) return true;
-
-        ItemStack inner = getContainerStackAt(component, request.innerSlot());
-        return inner.isEmpty() || !ItemMatcher.isSameItem(inner, request.requestedStack());
-    }
-
-    private TakeItOutRequest findTakeItOutRequest(Minecraft client, List<ItemStack> needed) {
-        TakeItOutRequest best = null;
-        int bestCount = 0;
-
-        for (ItemStack req : needed) {
-            for (int shulkerSlot = 0; shulkerSlot < 36; shulkerSlot++) {
-                ItemStack shulker = client.player.getInventory().getItem(shulkerSlot);
-                if (!(shulker.getItem() instanceof BlockItem bi) || !(bi.getBlock() instanceof ShulkerBoxBlock)) {
-                    continue;
-                }
-
-                ItemContainerContents component = shulker.get(DataComponents.CONTAINER);
-                if (component == null) continue;
-
-                int innerSlot = 0;
-                for (ItemStack inner : containerStacks(component)) {
-                    if (ItemMatcher.isSameItem(inner, req) && inner.getCount() <= req.getCount() && inner.getCount() > bestCount) {
-                        ItemStack requested = inner.copy();
-                        requested.setCount(inner.getCount());
-                        best = new TakeItOutRequest(shulkerSlot, innerSlot, requested, countItemInPlayerInv(client, req));
-                        bestCount = inner.getCount();
-                        if (bestCount == req.getCount()) return best;
-                    }
-                    innerSlot++;
-                }
-            }
-        }
-        return best;
+        checkAndStartGatheringOrFilling(client);
     }
 
     private void doShulkerExtractionPhase(Minecraft client) {
@@ -1526,6 +1401,7 @@ public class AutoFillerStateMachine {
         Map<StrictItemStackKey, Integer> partialSpaces = collectPartialSpaces(client);
 
         boolean inventoryFull = false;
+        boolean extracted = false;
 
         for (ItemStack req : needed) {
             if (inventoryFull) break;
@@ -1563,11 +1439,8 @@ public class AutoFillerStateMachine {
                     int amountToTake = Math.min(amountMissing - amountTaken, maxWeCanTake);
                     if (amountToTake <= 0) break;
 
-                    int movedAmount = 0;
-
                     if (amountToTake == amountAvailable && blacklistedSlots.isEmpty()) {
                         client.gameMode.handleContainerInput(h.containerId, i, 0, ContainerInput.QUICK_MOVE, client.player);
-                        movedAmount = amountToTake;
                     } else {
                         ExactMoveTarget target = findExactMoveTarget(client, h, req, amountAvailable, amountToTake, usedEmptySlots);
                         if (target == null) {
@@ -1576,7 +1449,6 @@ public class AutoFillerStateMachine {
                         }
 
                         executeExactMovePlan(client, h, i, target.uiSlot(), target.plan());
-                        movedAmount = target.amount();
 
                         if (target.wasEmpty()) {
                             usedEmptySlots.add(target.uiSlot());
@@ -1587,8 +1459,10 @@ public class AutoFillerStateMachine {
                         }
                     }
 
+                    int movedAmount = amountAvailable - h.slots.get(i).getItem().getCount();
                     if (movedAmount <= 0) break;
 
+                    extracted = true;
                     borrowedItems.add(new StrictItemStackKey(req));
                     recordOrderlyStoredItem(req, activeShulkerSlot);
                     amountTaken += movedAmount;
@@ -1598,12 +1472,12 @@ public class AutoFillerStateMachine {
 
                 if (inventoryFull) break;
             }
-
-            if (amountTaken == 0 && (remainingEmptySlots > 0 || partialSpaces.getOrDefault(reqKey, 0) > 0)) {
-                shulkerMisses.computeIfAbsent(activeShulkerSlot, k -> new HashSet<>()).add(req.getItem());
-            }
         }
 
+        if (!extracted) {
+            failedShulkerSlots.add(activeShulkerSlot);
+            if (activeShulkerSourceSlot >= 0) failedShulkerSlots.add(activeShulkerSourceSlot);
+        }
         sendFeedback(client, Component.translatable("litematica_container_filler.message.extraction_done").getString(), true);
         final boolean forceDump = (remainingEmptySlots <= 0);
 
@@ -2348,7 +2222,6 @@ public class AutoFillerStateMachine {
         changePhase(Phase.IDLE);
         actionQueue.clear();
         pendingShulkers.clear();
-        pendingTakeItOutRequest = null;
         actionWaitTicks = 0;
         watchdogTimer = 0;
         movesThisTask = 0;
@@ -2359,12 +2232,11 @@ public class AutoFillerStateMachine {
         activeShulkerSlot = -1;
         stashShulkerSlot = -1;
         stashItemSlot = -1;
-        pendingTakeItOutRequest = null;
         borrowedItems.clear();
         stashedItemCounts.clear();
         orderlyStoredItems.clear();
         openedShulkerSlots.clear();
-        shulkerMisses.clear();
+        failedShulkerSlots.clear();
         blacklistedSlots.clear();
         ClickPacketRateLimiter.setOperationActive(!taskQueue.isEmpty());
     }
