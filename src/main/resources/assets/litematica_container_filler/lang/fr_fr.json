@@ -90,6 +90,8 @@
   "litematica_container_filler.config.name.containerFilterList": "Liste du filtre de conteneurs",
   "litematica_container_filler.config.name.toolEnabled": "Activer les outils de conteneur",
   "litematica_container_filler.config.name.containerToolMode": "Mode d'outil de conteneur",
+  "litematica_container_filler.config.name.enableQsExtraction": "Extraction rapide de boîtes de Shulker",
+  "litematica_container_filler.config.name.enableSyncToolQsExtraction": "Extraction de Shulker pour l’outil de synchronisation",
   "litematica_container_filler.config.name.enableToolHud": "Activer le HUD d'outil",
   "litematica_container_filler.config.name.containerClearOutputMode": "Sortie du vidage de conteneur",
   "litematica_container_filler.config.name.containerFilterScope": "Filtre de conteneurs appliqué à",
@@ -138,5 +140,7 @@
   "litematica_container_filler.hud.tool_action_unbound": "Définir un raccourci d'exécution",
   "litematica_container_filler.hud.tool_switch": "Appuyez sur \"%s\" pour changer",
   "litematica_container_filler.hud.tool_close": "Appuyez sur \"%s\" pour fermer",
-  "litematica_container_filler.hud.fixed.title": "Info outil :"
+  "litematica_container_filler.hud.fixed.title": "Info outil :",
+  "litematica_container_filler.config.comment.enableQsExtraction": "Autorise l’ouverture des boîtes de Shulker de l’inventaire pour récupérer les objets requis lorsque les matériaux viennent à manquer. TakeItOut reste disponible lorsque cette option est désactivée.",
+  "litematica_container_filler.config.comment.enableSyncToolQsExtraction": "Lorsque cette option est activée, l’outil Synchroniser les conteneurs peut ouvrir des boîtes de Shulker ou utiliser TakeItOut pour récupérer les objets manquants du modèle. L’ouverture des boîtes nécessite aussi l’activation de l’extraction rapide de Shulker.\nLorsqu’elle est désactivée, l’outil utilise uniquement les objets déjà présents dans l’inventaire du joueur."
 }
