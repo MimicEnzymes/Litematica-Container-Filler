@@ -3,6 +3,7 @@ package com.mimicenzymes.litematicafiller.mixin;
 import com.mimicenzymes.litematicafiller.config.Configs;
 import com.mimicenzymes.litematicafiller.core.MaterialReplacementUi;
 import com.mimicenzymes.litematicafiller.materials.FillMaterialCalculator;
+import com.mimicenzymes.litematicafiller.materials.MaterialListView;
 import com.mimicenzymes.litematicafiller.render.HighlightScanner;
 import fi.dy.masa.litematica.gui.GuiMaterialList;
 import fi.dy.masa.litematica.gui.widgets.WidgetListMaterialList;
@@ -34,7 +35,7 @@ public abstract class WidgetListMaterialListMixin {
     private void lcf$addMaterialReplacementButton(int x, int y, int listIndex, boolean isOdd, MaterialListEntry materialEntry,
                                                   CallbackInfoReturnable<WidgetMaterialListEntry> cir) {
         if (!Configs.ENABLE_MOD.getBooleanValue()) return;
-        if (FillMaterialCalculator.listMode == 0) return;
+        if (!((MaterialListView) gui.getMaterialList()).lcf$hasCustomRows()) return;
         if (materialEntry == null || materialEntry.getStack().isEmpty()) return;
         if (!FillMaterialCalculator.isContainerMaterial(materialEntry.getStack())) return;
 

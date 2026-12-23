@@ -27,6 +27,8 @@ public interface MaterialListView {
 
     List<MaterialListEntry> lcf$getBlockRows();
 
+    boolean lcf$hasCustomRows();
+
     /** Pass null to restore the block list. A computed container view may legitimately be empty. */
     void lcf$showRows(List<MaterialListEntry> rows);
 
