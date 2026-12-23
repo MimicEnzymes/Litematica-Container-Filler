@@ -17,6 +17,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.commands.arguments.EntityAnchorArgument.Anchor;
 import fi.dy.masa.malilib.util.LayerRange;
 
 import java.util.*;
@@ -80,11 +82,6 @@ public class HighlightScanner {
     private static volatile Set<BlockPos> MATERIAL_FOCUS_POSITIONS = Collections.emptySet();
     private static volatile long materialFocusExpireAt = 0L;
     private static volatile int materialFocusVersion = 0;
-    private static Map<FillMaterialCalculator.ItemStackKey, Set<BlockPos>> materialContainerIndex = Collections.emptyMap();
-    private static Set<BlockPos> materialContainerIndexSource = Collections.emptySet();
-    private static long materialContainerIndexLayerSignature = Long.MIN_VALUE;
-    private static int materialContainerIndexGlobalReplacementVersion = -1;
-    private static int materialContainerIndexSchematicReplacementVersion = -1;
     private static volatile HighlightScanPass activeScanPass = null;
 
     public static Map<BlockPos, HighlightState> getHighlights() {
@@ -116,21 +113,30 @@ public class HighlightScanner {
         return Collections.emptySet();
     }
 
-    public static int focusMaterialContainers(ItemStack stack, Minecraft client) {
-        if (stack == null || stack.isEmpty() || client == null || client.level == null) {
+    public static int focusMaterialContainers(Collection<BlockPos> positions, Minecraft client) {
+        if (positions.isEmpty() || client == null || client.level == null || client.player == null) {
             clearMaterialFocus();
             return 0;
         }
 
-        Set<BlockPos> matches = findMaterialContainers(stack, client);
-        if (matches.isEmpty()) {
-            clearMaterialFocus();
-            return 0;
+        Set<BlockPos> matches = Set.copyOf(positions);
+        var eyes = client.player.getEyePosition();
+        BlockPos nearest = null;
+        double best = Double.POSITIVE_INFINITY;
+        for (BlockPos pos : matches) {
+            double distance = eyes.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+            if (nearest == null || distance < best || (distance == best && pos.compareTo(nearest) < 0)) {
+                nearest = pos;
+                best = distance;
+            }
         }
 
-        MATERIAL_FOCUS_POSITIONS = Collections.unmodifiableSet(matches);
+        MATERIAL_FOCUS_POSITIONS = matches;
         materialFocusExpireAt = System.currentTimeMillis() + MATERIAL_FOCUS_DURATION_MS;
         materialFocusVersion++;
+        if (nearest != null && best > 0.0) {
+            client.player.lookAt(Anchor.EYES, Vec3.atCenterOf(nearest));
+        }
         return matches.size();
     }
 
@@ -189,7 +195,6 @@ public class HighlightScanner {
         seenSchematicReplacementVersion = MaterialReplacer.getSchematicReplacementVersion();
         SCHEMATIC_REQ_CACHE.clear();
         SCHEMATIC_IGNORED_SLOT_CACHE.clear();
-        invalidateMaterialContainerIndex();
         clearMaterialFocus();
         LitematicaPlacementContainerData.clear();
         HIGHLIGHT_REQUEST_TIME.clear();
@@ -289,6 +294,7 @@ public class HighlightScanner {
     }
 
     public static void clearCache() {
+        FillMaterialCalculator.invalidatePlacements();
         invalidateActiveScanPass();
         clearHighlights();
         SCHEMATIC_REQ_CACHE.clear();
@@ -304,7 +310,6 @@ public class HighlightScanner {
         ManualContainerOverrideManager.clearForCurrentContext();
         SCHEMATIC_CONTAINERS = Collections.emptySet();
         SCHEMATIC_CONTAINER_BUCKETS = Collections.emptyMap();
-        invalidateMaterialContainerIndex();
         clearMaterialFocus();
         invalidateNearbyBucketCache();
         lastIndexTime = 0;
@@ -315,12 +320,12 @@ public class HighlightScanner {
     }
 
     public static void onPlacementChanged() {
+        FillMaterialCalculator.invalidatePlacements();
         invalidateActiveScanPass();
         lastIndexTime = 0;
         SCHEMATIC_CONTAINERS = Collections.emptySet();
         SCHEMATIC_REQ_CACHE.clear();
         SCHEMATIC_IGNORED_SLOT_CACHE.clear();
-        invalidateMaterialContainerIndex();
         clearMaterialFocus();
         HIGHLIGHT_REQUEST_TIME.clear();
         HIGHLIGHT_REQUEST_INTERVALS.clear();
@@ -352,130 +357,6 @@ public class HighlightScanner {
 
     public static Map<Integer, ItemStack> getCachedSchematicRequirement(BlockPos pos, Minecraft client) {
         return getCachedSchematicReq(pos, client);
-    }
-
-    private static Set<BlockPos> findMaterialContainers(ItemStack stack, Minecraft client) {
-        Map<FillMaterialCalculator.ItemStackKey, Set<BlockPos>> index = getMaterialContainerIndex(client);
-        if (index.isEmpty()) return Collections.emptySet();
-
-        Set<BlockPos> matches = new LinkedHashSet<>();
-        addMaterialMatches(matches, index.get(new FillMaterialCalculator.ItemStackKey(stack)));
-
-        ItemStack original = FillMaterialCalculator.getOriginalReplacementSource(stack);
-        if (!original.isEmpty() && !ItemStack.isSameItemSameComponents(original, stack)) {
-            addMaterialMatches(matches, index.get(new FillMaterialCalculator.ItemStackKey(original)));
-        }
-
-        if (matches.isEmpty()) return Collections.emptySet();
-
-        List<BlockPos> sorted = new ArrayList<>(matches);
-        sorted.sort(Comparator.comparingLong(BlockPos::asLong));
-        return new LinkedHashSet<>(sorted);
-    }
-
-    private static void addMaterialMatches(Set<BlockPos> target, Set<BlockPos> matches) {
-        if (matches == null || matches.isEmpty()) return;
-        target.addAll(matches);
-    }
-
-    private static synchronized Map<FillMaterialCalculator.ItemStackKey, Set<BlockPos>> getMaterialContainerIndex(Minecraft client) {
-        Set<BlockPos> containers = ensureMaterialLocatorContainerIndex();
-        if (containers.isEmpty() || client == null || client.level == null) {
-            return Collections.emptyMap();
-        }
-
-        boolean syncLayer = Configs.SYNC_LITE_LAYER.getBooleanValue();
-        long layerSignature = syncLayer ? computeRenderLayerSignature() : Long.MIN_VALUE + 1L;
-        int globalVersion = MaterialReplacer.getGlobalReplacementVersion();
-        int schematicVersion = MaterialReplacer.getSchematicReplacementVersion();
-
-        if (layerSignature == materialContainerIndexLayerSignature
-                && globalVersion == materialContainerIndexGlobalReplacementVersion
-                && schematicVersion == materialContainerIndexSchematicReplacementVersion
-                && containers.equals(materialContainerIndexSource)) {
-            return materialContainerIndex;
-        }
-
-        LayerRange layerRange = syncLayer ? fi.dy.masa.litematica.data.DataManager.getRenderLayerRange() : null;
-        Map<FillMaterialCalculator.ItemStackKey, Set<BlockPos>> next = new HashMap<>();
-
-        for (BlockPos pos : containers) {
-            if (pos == null) continue;
-            if (layerRange != null && !layerRange.isPositionWithinRange(pos)) continue;
-
-            Map<Integer, ItemStack> required = getCachedSchematicReq(pos, client);
-            if (required == null || required.isEmpty()) continue;
-
-            BlockPos renderPos = getMaterialFocusRenderPos(pos);
-            for (ItemStack requiredStack : required.values()) {
-                if (requiredStack == null || requiredStack.isEmpty()) continue;
-
-                FillMaterialCalculator.ItemStackKey key = new FillMaterialCalculator.ItemStackKey(requiredStack);
-                next.computeIfAbsent(key, ignored -> new LinkedHashSet<>()).add(renderPos);
-            }
-        }
-
-        materialContainerIndex = freezeMaterialContainerIndex(next);
-        materialContainerIndexSource = containers;
-        materialContainerIndexLayerSignature = layerSignature;
-        materialContainerIndexGlobalReplacementVersion = globalVersion;
-        materialContainerIndexSchematicReplacementVersion = schematicVersion;
-        return materialContainerIndex;
-    }
-
-    private static Set<BlockPos> ensureMaterialLocatorContainerIndex() {
-        Set<BlockPos> current = SCHEMATIC_CONTAINERS;
-        if (!current.isEmpty()) return current;
-
-        try {
-            Set<BlockPos> found = LitematicaPlacementContainerData.rebuildIndex();
-            if (!found.equals(current)) {
-                SCHEMATIC_REQ_CACHE.clear();
-                SCHEMATIC_IGNORED_SLOT_CACHE.clear();
-            }
-            SCHEMATIC_CONTAINERS = found;
-            SCHEMATIC_CONTAINER_BUCKETS = buildContainerBuckets(found);
-            lastIndexTime = System.currentTimeMillis();
-            invalidateNearbyBucketCache();
-            return found;
-        } catch (Exception ignored) {
-            return current;
-        }
-    }
-
-    private static Map<FillMaterialCalculator.ItemStackKey, Set<BlockPos>> freezeMaterialContainerIndex(
-            Map<FillMaterialCalculator.ItemStackKey, Set<BlockPos>> source) {
-        if (source.isEmpty()) return Collections.emptyMap();
-
-        Map<FillMaterialCalculator.ItemStackKey, Set<BlockPos>> frozen = new HashMap<>();
-        for (Map.Entry<FillMaterialCalculator.ItemStackKey, Set<BlockPos>> entry : source.entrySet()) {
-            frozen.put(entry.getKey(), Collections.unmodifiableSet(new LinkedHashSet<>(entry.getValue())));
-        }
-        return Collections.unmodifiableMap(frozen);
-    }
-
-    private static BlockPos getMaterialFocusRenderPos(BlockPos pos) {
-        var schematicWorld = fi.dy.masa.litematica.world.SchematicWorldHandler.getSchematicWorld();
-        if (schematicWorld == null || pos == null) return pos;
-
-        try {
-            BlockState state = schematicWorld.getBlockState(pos);
-            BlockPos[] halves = LitematicaContainerReader.getRenderContainerHalves(schematicWorld, pos, state);
-            if (halves != null && halves.length > 0 && halves[0] != null) {
-                return halves[0].immutable();
-            }
-        } catch (Throwable ignored) {
-        }
-
-        return pos.immutable();
-    }
-
-    private static synchronized void invalidateMaterialContainerIndex() {
-        materialContainerIndex = Collections.emptyMap();
-        materialContainerIndexSource = Collections.emptySet();
-        materialContainerIndexLayerSignature = Long.MIN_VALUE;
-        materialContainerIndexGlobalReplacementVersion = -1;
-        materialContainerIndexSchematicReplacementVersion = -1;
     }
 
     private static void clearMaterialFocus() {
@@ -513,7 +394,6 @@ public class HighlightScanner {
             clearMaterialFocus();
             if (!SCHEMATIC_REQ_CACHE.isEmpty()) SCHEMATIC_REQ_CACHE.clear();
             if (!SCHEMATIC_IGNORED_SLOT_CACHE.isEmpty()) SCHEMATIC_IGNORED_SLOT_CACHE.clear();
-            invalidateMaterialContainerIndex();
             if (!HIGHLIGHT_REQUEST_TIME.isEmpty()) HIGHLIGHT_REQUEST_TIME.clear();
             if (!PENDING_UNKNOWN_SINCE.isEmpty()) PENDING_UNKNOWN_SINCE.clear();
             if (!SCHEMATIC_CONTAINERS.isEmpty()) SCHEMATIC_CONTAINERS = Collections.emptySet();
@@ -915,7 +795,6 @@ public class HighlightScanner {
                 if (!found.equals(SCHEMATIC_CONTAINERS)) {
                     SCHEMATIC_REQ_CACHE.clear();
                     SCHEMATIC_IGNORED_SLOT_CACHE.clear();
-                    invalidateMaterialContainerIndex();
                     invalidateActiveScanPass();
                 }
                 SCHEMATIC_CONTAINERS = found;
