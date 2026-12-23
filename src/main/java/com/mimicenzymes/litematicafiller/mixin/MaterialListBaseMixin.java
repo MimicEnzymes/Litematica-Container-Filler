@@ -1,13 +1,16 @@
 package com.mimicenzymes.litematicafiller.mixin;
 
 import com.google.common.collect.ImmutableList;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mimicenzymes.litematicafiller.config.Configs;
 import com.mimicenzymes.litematicafiller.materials.MaterialListView;
 import fi.dy.masa.litematica.materials.MaterialListBase;
 import fi.dy.masa.litematica.materials.MaterialListEntry;
-import net.minecraft.world.item.ItemStack;
+import it.unimi.dsi.fastutil.objects.ObjectOpenCustomHashSet;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -16,13 +19,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 
 @Mixin(value = MaterialListBase.class, remap = false)
 public abstract class MaterialListBaseMixin implements MaterialListView {
 
-    @Shadow @Final protected List<MaterialListEntry> materialListPreFiltered;
+    @Shadow @Final @Mutable protected Set<MaterialListEntry> ignored;
     @Shadow protected ImmutableList<MaterialListEntry> materialListAll;
 
     @Unique private ImmutableList<MaterialListEntry> lcf$blockRows;
@@ -54,70 +56,23 @@ public abstract class MaterialListBaseMixin implements MaterialListView {
         list.updateCounts();
     }
 
-    @Unique
-    private final Set<MimicPreciseIgnoredKey> mimic_preciselyIgnored = new HashSet<>();
-
-    @Inject(method = "ignoreEntry", at = @At("HEAD"), cancellable = true)
-    private void mimic_ignoreEntryPrecisely(MaterialListEntry entry, CallbackInfo ci) {
-        if (!Configs.ENABLE_MOD.getBooleanValue()) return;
-        if (entry != null) {
-            this.mimic_preciselyIgnored.add(new MimicPreciseIgnoredKey(entry.getStack()));
-            this.mimic_applyPreciseIgnoreFilter();
-            ((MaterialListBase) (Object) this).recreateFilteredList();
-            ci.cancel();
+    // Keep Litematica's ignoreEntry and clearIgnored intact: HUD extensions such as
+    // QuickCraft read this set directly and observe the end of both methods.
+    @Inject(method = "ignoreEntry", at = @At("HEAD"))
+    private void lcf$usePreciseIgnores(MaterialListEntry entry, CallbackInfo ci) {
+        if (Configs.ENABLE_MOD.getBooleanValue() && ignored.getClass() == HashSet.class) {
+            ignored = new ObjectOpenCustomHashSet<>(ignored, MaterialListView.ITEM_AND_COMPONENTS);
         }
     }
 
-    @Inject(method = "clearIgnored", at = @At("HEAD"))
-    private void mimic_clearPreciseIgnored(CallbackInfo ci) {
-        if (!Configs.ENABLE_MOD.getBooleanValue()) return;
-        this.mimic_preciselyIgnored.clear();
-    }
-
-    @Inject(method = "refreshPreFilteredList", at = @At("TAIL"))
-    private void mimic_refreshPreciseIgnored(CallbackInfo ci) {
-        if (!Configs.ENABLE_MOD.getBooleanValue()) return;
-        this.mimic_applyPreciseIgnoreFilter();
-    }
-
-    @Unique
-    private void mimic_applyPreciseIgnoreFilter() {
-        if (!Configs.ENABLE_MOD.getBooleanValue()) return;
-        if (this.mimic_preciselyIgnored.isEmpty()) {
-            return;
+    // List.remove uses MaterialListEntry.equals, which can match a different variant.
+    // Use the same membership test as refreshPreFilteredList's removeAll.
+    @WrapOperation(method = "ignoreEntry", at = @At(value = "INVOKE",
+            target = "Ljava/util/List;remove(Ljava/lang/Object;)Z"))
+    private boolean lcf$removeIgnoredRows(List<MaterialListEntry> rows, Object entry, Operation<Boolean> original) {
+        if (ignored instanceof ObjectOpenCustomHashSet<?> set && set.strategy() == MaterialListView.ITEM_AND_COMPONENTS) {
+            return rows.removeIf(ignored::contains);
         }
-
-        this.materialListPreFiltered.removeIf(entry ->
-                entry != null &&
-                !entry.getStack().isEmpty() &&
-                this.mimic_preciselyIgnored.contains(new MimicPreciseIgnoredKey(entry.getStack())));
-    }
-
-    @Unique
-    private static final class MimicPreciseIgnoredKey {
-        private final ItemStack stack;
-
-        private MimicPreciseIgnoredKey(ItemStack stack) {
-            this.stack = stack.copy();
-            this.stack.setCount(1);
-        }
-
-        @Override
-        public boolean equals(Object obj) {
-            if (this == obj) {
-                return true;
-            }
-            if (!(obj instanceof MimicPreciseIgnoredKey other)) {
-                return false;
-            }
-
-            return this.stack.getItem() == other.stack.getItem() &&
-                   Objects.equals(this.stack.getComponents(), other.stack.getComponents());
-        }
-
-        @Override
-        public int hashCode() {
-            return 31 * this.stack.getItem().hashCode() + this.stack.getComponents().hashCode();
-        }
+        return original.call(rows, entry);
     }
 }
