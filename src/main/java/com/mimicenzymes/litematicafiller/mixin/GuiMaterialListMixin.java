@@ -10,8 +10,8 @@ import fi.dy.masa.litematica.gui.widgets.WidgetListMaterialList;
 import fi.dy.masa.litematica.gui.widgets.WidgetMaterialListEntry;
 import fi.dy.masa.litematica.materials.MaterialListBase;
 import fi.dy.masa.litematica.materials.MaterialListEntry;
-import fi.dy.masa.malilib.gui.GuiBase;
 import fi.dy.masa.malilib.gui.GuiListBase;
+import fi.dy.masa.malilib.gui.button.ButtonBase;
 import fi.dy.masa.malilib.gui.button.ButtonGeneric;
 import fi.dy.masa.malilib.util.StringUtils;
 import org.spongepowered.asm.mixin.Final;
@@ -24,7 +24,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.List;
 
-@Mixin(value = GuiMaterialList.class, remap = false)
+@Mixin(value = GuiMaterialList.class, remap = false, priority = 900)
 public abstract class GuiMaterialListMixin extends GuiListBase<MaterialListEntry, WidgetMaterialListEntry, WidgetListMaterialList>
         implements MaterialListReplacementRefresh {
 
@@ -67,6 +67,7 @@ public abstract class GuiMaterialListMixin extends GuiListBase<MaterialListEntry
 
     @Unique
     private boolean lcf$updateView(boolean force) {
+        if (lcf$isQuickCraftList()) return false;
         MaterialListView view = (MaterialListView) materialList;
         int mode = FillMaterialCalculator.listMode;
         if (mode == 0 || !Configs.ENABLE_MOD.getBooleanValue()) {
@@ -93,7 +94,12 @@ public abstract class GuiMaterialListMixin extends GuiListBase<MaterialListEntry
 
     @Inject(method = "initGui", at = @At("RETURN"))
     private void onInitGui(CallbackInfo ci) {
-        if (Configs.ENABLE_MOD.getBooleanValue()) mimic_addToggleButton();
+        if (Configs.ENABLE_MOD.getBooleanValue() && !lcf$isQuickCraftList()) mimic_addToggleButton();
+    }
+
+    @Unique
+    private boolean lcf$isQuickCraftList() {
+        return materialList.getClass().getName().startsWith("com.yiyihehe.quickcraft.");
     }
 
     @Unique
@@ -102,35 +108,34 @@ public abstract class GuiMaterialListMixin extends GuiListBase<MaterialListEntry
         if (FillMaterialCalculator.listMode == 1) text = StringUtils.translate("litematica_container_filler.gui.button.mode_containers_only");
         else if (FillMaterialCalculator.listMode == 2) text = StringUtils.translate("litematica_container_filler.gui.button.mode_both");
 
-        int maxX = 10;
-        int targetY = 26;
-
-        try {
-            java.util.List<?> buttons = null;
-            for (java.lang.reflect.Field f : GuiBase.class.getDeclaredFields()) {
-                if (f.getType() == java.util.List.class && f.getName().toLowerCase().contains("button")) {
-                    f.setAccessible(true);
-                    buttons = (java.util.List<?>) f.get(this);
-                    break;
-                }
-            }
-            if (buttons != null) {
-                for (Object btnObj : buttons) {
-                    if (btnObj instanceof fi.dy.masa.malilib.gui.button.ButtonBase btn) {
-                        if (btn.getY() < 50) {
-                            int rightEdge = btn.getX() + btn.getWidth();
-                            if (rightEdge > maxX) {
-                                maxX = rightEdge;
-                                targetY = btn.getY();
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {}
-
         String clearText = StringUtils.translate("litematica_container_filler.gui.button.clear_schematic_replacements");
         int clearWidth = mimic_getButtonWidth(clearText, 44);
+        int toggleWidth = mimic_getButtonWidth(text, 44);
+
+        // Litematica places the multiplier on the first row. Other mods can add
+        // buttons on any of the existing toolbar rows before this injection runs.
+        int multiplierWidth = 56 + getStringWidth(StringUtils.translate("litematica.gui.label.material_list.multiplier"));
+        int maxX = 10;
+        int targetY = 26;
+        int bestSpace = Integer.MIN_VALUE;
+        List<ButtonBase> buttons = ((GuiBaseAccessor) this).lcf$getButtons();
+        for (ButtonBase row : buttons) {
+            int y = row.getY();
+            if (y < 20 || y > 76) continue;
+            int right = 10;
+            for (ButtonBase btn : buttons) {
+                if (btn.getY() < y + 20 && btn.getY() + btn.getHeight() > y) {
+                    right = Math.max(right, btn.getX() + btn.getWidth());
+                }
+            }
+            int space = getScreenWidth() - right - (y < 45 ? multiplierWidth : 12);
+            if (space > bestSpace) {
+                bestSpace = space;
+                maxX = right;
+                targetY = y;
+                if (space >= clearWidth + toggleWidth + 2) break;
+            }
+        }
         ButtonGeneric clearBtn = new ButtonGeneric(maxX + 1, targetY, clearWidth, 20, clearText);
         clearBtn.setEnabled(MaterialReplacementUi.findSchematicKey((GuiMaterialList) (Object) this) != null);
         clearBtn.setHoverStrings(StringUtils.translate("litematica_container_filler.gui.tooltip.clear_schematic_replacements"));
@@ -140,7 +145,6 @@ public abstract class GuiMaterialListMixin extends GuiListBase<MaterialListEntry
             return true;
         });
 
-        int toggleWidth = mimic_getButtonWidth(text, 44);
         ButtonGeneric toggleBtn = new ButtonGeneric(maxX + clearWidth + 2, targetY, toggleWidth, 20, text);
         toggleBtn.setHoverStrings(StringUtils.translate("litematica_container_filler.gui.tooltip.material_list_mode"));
 
