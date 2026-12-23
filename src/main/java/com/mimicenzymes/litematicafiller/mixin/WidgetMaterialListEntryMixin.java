@@ -3,7 +3,9 @@ package com.mimicenzymes.litematicafiller.mixin;
 import com.mimicenzymes.litematicafiller.core.MaterialReplacementScope;
 import com.mimicenzymes.litematicafiller.config.Configs;
 import com.mimicenzymes.litematicafiller.materials.FillMaterialCalculator;
+import com.mimicenzymes.litematicafiller.materials.MaterialListView;
 import fi.dy.masa.litematica.gui.widgets.WidgetMaterialListEntry;
+import fi.dy.masa.litematica.materials.MaterialListBase;
 import fi.dy.masa.litematica.materials.MaterialListEntry;
 import fi.dy.masa.malilib.gui.button.ButtonBase;
 import fi.dy.masa.malilib.render.RenderUtils;
@@ -24,13 +26,14 @@ import java.util.List;
 @Mixin(value = WidgetMaterialListEntry.class, remap = false)
 public abstract class WidgetMaterialListEntryMixin {
     @Shadow @Final private MaterialListEntry entry;
+    @Shadow @Final private MaterialListBase materialList;
 
     @Shadow protected abstract int getColumnPosX(int column);
 
     @Inject(method = "render", at = @At("HEAD"), require = 0)
     private void lcf$layoutReplacementButtons(DrawContext drawContext, int mouseX, int mouseY, boolean selected, CallbackInfo ci) {
         if (!Configs.ENABLE_MOD.getBooleanValue()) return;
-        if (FillMaterialCalculator.listMode == 0) return;
+        if (!((MaterialListView) materialList).lcf$hasCustomRows()) return;
         if (this.entry == null) return;
 
         WidgetMaterialListEntry self = (WidgetMaterialListEntry) (Object) this;
@@ -63,7 +66,7 @@ public abstract class WidgetMaterialListEntryMixin {
     @Inject(method = "render", at = @At("TAIL"), require = 0)
     private void lcf$drawReplacementMarker(DrawContext drawContext, int mouseX, int mouseY, boolean selected, CallbackInfo ci) {
         if (!Configs.ENABLE_MOD.getBooleanValue()) return;
-        if (FillMaterialCalculator.listMode == 0) return;
+        if (!((MaterialListView) materialList).lcf$hasCustomRows()) return;
         if (this.entry == null || this.entry.getStack().isEmpty()) return;
         if (!FillMaterialCalculator.isReplacementDisplay(this.entry.getStack())) return;
 
@@ -79,7 +82,7 @@ public abstract class WidgetMaterialListEntryMixin {
     @Inject(method = "postRenderHovered", at = @At("TAIL"), require = 0)
     private void lcf$drawReplacementMarkerTooltip(DrawContext drawContext, int mouseX, int mouseY, boolean selected, CallbackInfo ci) {
         if (!Configs.ENABLE_MOD.getBooleanValue()) return;
-        if (FillMaterialCalculator.listMode == 0) return;
+        if (!((MaterialListView) materialList).lcf$hasCustomRows()) return;
         if (this.entry == null || this.entry.getStack().isEmpty()) return;
         if (!FillMaterialCalculator.isReplacementDisplay(this.entry.getStack())) return;
 
