@@ -12,7 +12,6 @@
     "InGameHudMixin",
     "GuiMainMenuMixin",
     "GuiMaterialListMixin",
-    "GuiBaseAccessor",
     "MaterialListBaseMixin",
     "QuickCraftHudMixin",
     "QuickCraftMaterialRowMixin",

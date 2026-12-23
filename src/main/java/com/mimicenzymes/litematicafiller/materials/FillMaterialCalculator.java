@@ -22,7 +22,6 @@ import fi.dy.masa.litematica.util.BlockInfoListType;
 import fi.dy.masa.malilib.util.position.LayerRange;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.ShulkerBoxBlock;
-import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponents;
@@ -31,9 +30,6 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.Tag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.resources.Identifier;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.BlockPos;
 
@@ -204,11 +200,15 @@ public class FillMaterialCalculator {
         return materialList != null ? Math.max(1, materialList.getMultiplier()) : 1;
     }
 
+    public static void invalidatePlacements() {
+        PLACEMENT_NBT_CACHE.clear();
+        materialReplacementVersion++;
+    }
+
     public static void requestMaterialReplacementRefresh() {
         seenGlobalReplacementVersion = MaterialReplacer.getGlobalReplacementVersion();
         seenSchematicReplacementVersion = MaterialReplacer.getSchematicReplacementVersion();
-        PLACEMENT_NBT_CACHE.clear();
-        materialReplacementVersion++;
+        invalidatePlacements();
     }
 
     public static void syncMaterialReplacementRules() {
@@ -225,7 +225,7 @@ public class FillMaterialCalculator {
         calculate(input, silent, null);
     }
 
-    public static void calculate(Object input, boolean silent, List<MaterialListEntry> fallbackEntries) {
+    public static Map<ItemStackKey, List<BlockPos>> calculate(Object input, boolean silent, List<MaterialListEntry> fallbackEntries) {
         syncMaterialReplacementRules();
 
         hasMissingData = false;
@@ -239,7 +239,7 @@ public class FillMaterialCalculator {
             PLACEMENT_NBT_CACHE.clear();
         }
 
-        int foundContainersAll = 0, foundContainersLayer = 0;
+        Map<ItemStackKey, List<BlockPos>> locations = new HashMap<>();
         boolean waitingForData = false;
 
         Minecraft client = Minecraft.getInstance();
@@ -248,6 +248,7 @@ public class FillMaterialCalculator {
         List<SchematicSource> schematicSourcesToScan = new ArrayList<>();
 
         MaterialListBase sourceMaterialList = null;
+        SchematicSource fileSource = null;
 
         if (input instanceof SchematicPlacement sp) {
             placementsToScan.add(sp);
@@ -263,21 +264,25 @@ public class FillMaterialCalculator {
                 if (matList instanceof MaterialListPlacement mlp) {
                     SchematicPlacement sp = ((MaterialListPlacementAccessor) mlp).getPlacement();
                     if (sp != null) {
-                        placementsToScan.add(sp);
+                        if (sp.isEnabled()) placementsToScan.add(sp);
                         schematicSourcesToScan.add(new SchematicSource(sp.getSchematic(), null));
                     }
                 } else {
-                    SchematicSource source = extractSchematicSource(matList);
-                    if (source != null) schematicSourcesToScan.add(source);
+                    fileSource = extractSchematicSource(matList);
+                    if (fileSource != null) schematicSourcesToScan.add(fileSource);
                 }
             }
         }
 
-        if (placementsToScan.isEmpty()) {
+        if (placementsToScan.isEmpty() && !(sourceMaterialList instanceof MaterialListPlacement)) {
             SchematicPlacementManager manager = DataManager.getSchematicPlacementManager();
             if (manager != null) {
                 for (SchematicPlacement p : manager.getAllSchematicsPlacements()) {
-                    if (p.isEnabled()) placementsToScan.add(p);
+                    if (!p.isEnabled()) continue;
+                    if (fileSource != null && p.getSchematic() != fileSource.schematic
+                            && (fileSource.schematic.getFile() == null
+                            || !fileSource.schematic.getFile().equals(p.getSchematicFile()))) continue;
+                    placementsToScan.add(p);
                 }
             }
         }
@@ -286,57 +291,26 @@ public class FillMaterialCalculator {
             if (!calculateFromSchematicContainers(schematicSourcesToScan)) {
                 calculateFromMaterialListContainers(sourceMaterialList, fallbackEntries);
             }
-            return;
+            return locations;
         }
 
         Map<BlockPos, NbtContext> nbtMap = new HashMap<>();
         var schematicWorld = SchematicWorldHandler.getSchematicWorld();
 
+        Set<String> regions = fileSource == null ? null : fileSource.regions;
         for (SchematicPlacement placement : placementsToScan) {
-            List<NbtContext> cachedCtx = PLACEMENT_NBT_CACHE.get(placement);
-
+            List<NbtContext> cachedCtx = regions == null ? PLACEMENT_NBT_CACHE.get(placement) : null;
             if (cachedCtx == null) {
-                LitematicaSchematic schematic = placement.getSchematic();
-                if (schematic == null) continue;
                 String schematicKey = SchematicMaterialReplacementContext.keyForPlacement(placement);
-
-                int totalTEs = 0;
-                for (String regionName : schematic.getAreaPositions().keySet()) {
-                    Map<BlockPos, ?> teMap = schematic.getBlockEntityMapForRegion(regionName);
-                    if (teMap != null) totalTEs += teMap.size();
-                }
-
-                if (totalTEs == 0) {
-                    PLACEMENT_NBT_CACHE.put(placement, Collections.emptyList());
-                    continue;
-                }
-
-                Map<BlockPos, NbtContext> bestMap = new HashMap<>();
-
-                if (schematicWorld != null) {
-                    // Visit only the placement's stored container block entities instead of every block in its boxes.
-                    for (BlockPos worldPos : LitematicaPlacementContainerData.getContainerPositions(placement)) {
-                        BlockState state = schematicWorld.getBlockState(worldPos);
-                        if (state == null || !state.hasBlockEntity()) continue;
-
-                        BlockEntity be = schematicWorld.getBlockEntity(worldPos);
-                        if (be == null) continue;
-
-                        CompoundTag nbt = LitematicaContainerReader.createRawNbt(be, client.level.registryAccess());
-                        if (nbt != null && nbt.contains("Items")) {
-                            ReplacementResult parsedReq = replaceInventoryMapWithOrigins(
-                                    RealContainerCache.parseNbtInventory(nbt, client.level.registryAccess()),
-                                    schematicKey);
-
-                            NbtContext existing = bestMap.get(worldPos);
-                            if (existing == null || getItemsCount(nbt) > getItemsCount(existing.parsedRequired)) {
-                                bestMap.put(worldPos, new NbtContext(worldPos, placement, parsedReq.items, parsedReq.origins, parsedReq.scopes));
-                            }
-                        }
-                    }
-                }
-                cachedCtx = new ArrayList<>(bestMap.values());
-                PLACEMENT_NBT_CACHE.put(placement, cachedCtx);
+                List<NbtContext> contexts = new ArrayList<>();
+                LitematicaPlacementContainerData.forEachContainer(placement, client, regions, (worldPos, nbt) -> {
+                    if (!nbt.contains("Items")) return;
+                    ReplacementResult parsed = replaceInventoryMapWithOrigins(
+                            RealContainerCache.parseNbtInventory(nbt, client.level.registryAccess()), schematicKey);
+                    contexts.add(new NbtContext(worldPos, placement, parsed.items, parsed.origins, parsed.scopes));
+                });
+                cachedCtx = contexts;
+                if (regions == null && !contexts.isEmpty()) PLACEMENT_NBT_CACHE.put(placement, contexts);
             }
 
             for (NbtContext ctx : cachedCtx) {
@@ -348,11 +322,12 @@ public class FillMaterialCalculator {
             if (!calculateFromSchematicContainers(schematicSourcesToScan)) {
                 calculateFromMaterialListContainers(sourceMaterialList, fallbackEntries);
             }
-            return;
+            return locations;
         }
 
         Set<BlockPos> globalVisited = new java.util.HashSet<>();
 
+        boolean limitToLayer = usesRenderLayers(sourceMaterialList);
         LayerRange layerRange = DataManager.getRenderLayerRange();
 
         for (Map.Entry<BlockPos, NbtContext> entry : nbtMap.entrySet()) {
@@ -386,6 +361,8 @@ public class FillMaterialCalculator {
                 halves = LitematicaContainerReader.getDoubleContainerHalves(worldForHalves, pos, stateForHalves);
                 if (halves != null) {
                     mainPos = halves[0];
+                    inLayer = layerRange == null || layerRange.isPositionWithinRange(halves[0])
+                            || layerRange.isPositionWithinRange(halves[1]);
                     globalVisited.add(halves[0]);
                     globalVisited.add(halves[1]);
 
@@ -429,8 +406,8 @@ public class FillMaterialCalculator {
 
             if (required.isEmpty()) continue;
 
-            foundContainersAll++;
-            if (inLayer) foundContainersLayer++;
+            // The inventory lookup below can switch to the other half of a double chest.
+            BlockPos containerPos = mainPos;
 
             Map<Integer, ItemStack> realItems = RealContainerCache.getCachedItems(mainPos);
 
@@ -472,6 +449,10 @@ public class FillMaterialCalculator {
             for (Map.Entry<ItemStackKey, Integer> e : reqAgg.entrySet()) {
                 ItemStackKey key = e.getKey();
                 int req = e.getValue();
+                // Index the same post-replacement, per-container keys that contribute to this list.
+                if (!limitToLayer || inLayer) {
+                    locations.computeIfAbsent(key, ignored -> new ArrayList<>()).add(containerPos);
+                }
                 int real = realAgg.getOrDefault(key, 0);
 
                 ItemStats stats = itemStatsCache.get(key);
@@ -507,6 +488,7 @@ public class FillMaterialCalculator {
         }
 
         hasMissingData = waitingForData;
+        return locations;
     }
 
     private static MaterialListBase extractMaterialList(Object input) {
@@ -524,20 +506,6 @@ public class FillMaterialCalculator {
             }
         } catch (Exception ignored) {}
         return null;
-    }
-
-    private static int getItemsCount(CompoundTag nbt) {
-        if (nbt != null && nbt.contains("Items")) {
-            Tag el = nbt.get("Items");
-            if (el instanceof ListTag list) {
-                return list.size();
-            }
-        }
-        return 0;
-    }
-
-    private static int getItemsCount(Map<Integer, ItemStack> parsedMap) {
-        return parsedMap != null ? parsedMap.size() : 0;
     }
 
     private static SchematicSource extractSchematicSource(Object input) {
@@ -837,15 +805,12 @@ public class FillMaterialCalculator {
         return false;
     }
 
-    public static List<MaterialListEntry> getCustomMaterialList(Object materialListObj) {
-        boolean limitToLayer = true;
+    private static boolean usesRenderLayers(Object source) {
+        return source instanceof IMaterialList list && list.getMaterialListType() == BlockInfoListType.RENDER_LAYERS;
+    }
 
-        if (materialListObj instanceof IMaterialList iMatList) {
-            BlockInfoListType type = iMatList.getMaterialListType();
-            if (type != null) {
-                limitToLayer = type.name().contains("LAYER");
-            }
-        }
+    public static List<MaterialListEntry> getCustomMaterialList(Object materialListObj) {
+        boolean limitToLayer = usesRenderLayers(materialListObj);
 
         List<MaterialListEntry> list = new ArrayList<>();
 

@@ -14,6 +14,7 @@ import fi.dy.masa.malilib.gui.GuiListBase;
 import fi.dy.masa.malilib.gui.button.ButtonBase;
 import fi.dy.masa.malilib.gui.button.ButtonGeneric;
 import fi.dy.masa.malilib.util.StringUtils;
+import net.minecraft.core.BlockPos;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -23,6 +24,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.List;
+import java.util.Map;
 
 @Mixin(value = GuiMaterialList.class, remap = false, priority = 900)
 public abstract class GuiMaterialListMixin extends GuiListBase<MaterialListEntry, WidgetMaterialListEntry, WidgetListMaterialList>
@@ -33,9 +35,15 @@ public abstract class GuiMaterialListMixin extends GuiListBase<MaterialListEntry
     @Unique private static final int LCF_REFRESH_INTERVAL_TICKS = 10;
     @Unique private int lcf$refreshTicks;
     @Unique private int lcf$replacementVersion = -1;
+    @Unique private Map<FillMaterialCalculator.ItemStackKey, List<BlockPos>> lcf$locations = Map.of();
 
     protected GuiMaterialListMixin(int x, int y) {
         super(x, y);
+    }
+
+    @Override
+    public List<BlockPos> lcf$getMaterialLocations(FillMaterialCalculator.ItemStackKey key) {
+        return lcf$locations.getOrDefault(key, List.of());
     }
 
     @Override
@@ -71,12 +79,13 @@ public abstract class GuiMaterialListMixin extends GuiListBase<MaterialListEntry
         MaterialListView view = (MaterialListView) materialList;
         int mode = FillMaterialCalculator.listMode;
         if (mode == 0 || !Configs.ENABLE_MOD.getBooleanValue()) {
+            lcf$locations = Map.of();
             view.lcf$showRows(null);
             return true;
         }
 
         List<MaterialListEntry> blocks = view.lcf$getBlockRows();
-        FillMaterialCalculator.calculate(this, true, blocks);
+        lcf$locations = FillMaterialCalculator.calculate(this, true, blocks);
         lcf$replacementVersion = FillMaterialCalculator.getMaterialReplacementVersion();
         List<MaterialListEntry> containers = FillMaterialCalculator.getCustomMaterialList(materialList);
         List<MaterialListEntry> rows = mode == 1 ? containers : FillMaterialCalculator.mergeLists(blocks, containers);
@@ -118,7 +127,10 @@ public abstract class GuiMaterialListMixin extends GuiListBase<MaterialListEntry
         int maxX = 10;
         int targetY = 26;
         int bestSpace = Integer.MIN_VALUE;
-        List<ButtonBase> buttons = ((GuiBaseAccessor) this).lcf$getButtons();
+        List<ButtonBase> buttons = this.widgets.stream()
+                .filter(ButtonBase.class::isInstance)
+                .map(ButtonBase.class::cast)
+                .toList();
         for (ButtonBase row : buttons) {
             int y = row.getY();
             if (y < 20 || y > 76) continue;

@@ -31,7 +31,7 @@ public abstract class WidgetMaterialListEntryMixin {
     @Shadow protected abstract int getColumnPosX(int column);
 
     @Inject(method = "render", at = @At("HEAD"), require = 0)
-    private void lcf$layoutReplacementButtons(GuiContext drawContext, int mouseX, int mouseY, boolean selected, CallbackInfo ci) {
+    private void lcf$layoutReplacementButtons(GuiContext drawContext, boolean selected, CallbackInfo ci) {
         if (!Configs.ENABLE_MOD.getBooleanValue()) return;
         if (!((MaterialListView) materialList).lcf$hasCustomRows()) return;
         if (this.entry == null) return;
@@ -64,7 +64,7 @@ public abstract class WidgetMaterialListEntryMixin {
     }
 
     @Inject(method = "render", at = @At("TAIL"), require = 0)
-    private void lcf$drawReplacementMarker(GuiContext drawContext, int mouseX, int mouseY, boolean selected, CallbackInfo ci) {
+    private void lcf$drawReplacementMarker(GuiContext drawContext, boolean selected, CallbackInfo ci) {
         if (!Configs.ENABLE_MOD.getBooleanValue()) return;
         if (!((MaterialListView) materialList).lcf$hasCustomRows()) return;
         if (this.entry == null || this.entry.getStack().isEmpty()) return;
@@ -80,7 +80,9 @@ public abstract class WidgetMaterialListEntryMixin {
     }
 
     @Inject(method = "postRenderHovered", at = @At("TAIL"), require = 0)
-    private void lcf$drawReplacementMarkerTooltip(GuiContext drawContext, int mouseX, int mouseY, boolean selected, CallbackInfo ci) {
+    private void lcf$drawReplacementMarkerTooltip(GuiContext drawContext, boolean selected, CallbackInfo ci) {
+        int mouseX = drawContext.mouseX();
+        int mouseY = drawContext.mouseY();
         if (!Configs.ENABLE_MOD.getBooleanValue()) return;
         if (!((MaterialListView) materialList).lcf$hasCustomRows()) return;
         if (this.entry == null || this.entry.getStack().isEmpty()) return;

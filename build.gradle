@@ -26,7 +26,8 @@ dependencies {
     implementation files("libs/malilib-fabric-${project.malilib_version}.jar")
     compileOnly files('libs/modmenu-22.0.0-rc.1.jar')
     runtimeOnly files('libs/modmenu-22.0.0-rc.1.jar')
-    compileOnly files('libs/quickshulker-3.1.1-26.3.jar')
+    compileOnly files('libs/quickshulker-3.1.1-26.4.jar')
+    runtimeOnly files('libs/quickshulker-3.1.1-26.4.jar')
 }
 
 java {
