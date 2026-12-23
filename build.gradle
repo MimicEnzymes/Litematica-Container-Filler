@@ -43,6 +43,6 @@ processResources {
     exclude '**/*.xcf'
     inputs.property "mod_version", project.mod_version
     filesMatching("fabric.mod.json") {
-        expand "mod_version": project.mod_version
+        expand "mod_version": project.mod_version.replace("-${project.minecraft_version}", "")
     }
 }
