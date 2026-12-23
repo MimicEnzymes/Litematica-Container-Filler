@@ -41,6 +41,11 @@ public abstract class MaterialListBaseMixin implements MaterialListView {
     }
 
     @Override
+    public boolean lcf$hasCustomRows() {
+        return lcf$blockRows != null && Configs.ENABLE_MOD.getBooleanValue();
+    }
+
+    @Override
     public void lcf$showRows(List<MaterialListEntry> rows) {
         if (rows == null) {
             if (lcf$blockRows == null) return;
