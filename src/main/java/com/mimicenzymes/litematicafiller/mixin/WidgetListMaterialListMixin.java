@@ -3,12 +3,14 @@ package com.mimicenzymes.litematicafiller.mixin;
 import com.mimicenzymes.litematicafiller.config.Configs;
 import com.mimicenzymes.litematicafiller.core.MaterialReplacementUi;
 import com.mimicenzymes.litematicafiller.materials.FillMaterialCalculator;
+import com.mimicenzymes.litematicafiller.materials.MaterialListReplacementRefresh;
 import com.mimicenzymes.litematicafiller.materials.MaterialListView;
 import com.mimicenzymes.litematicafiller.render.HighlightScanner;
 import fi.dy.masa.litematica.gui.GuiMaterialList;
 import fi.dy.masa.litematica.gui.widgets.WidgetListMaterialList;
 import fi.dy.masa.litematica.gui.widgets.WidgetMaterialListEntry;
 import fi.dy.masa.litematica.materials.MaterialListEntry;
+import fi.dy.masa.malilib.gui.GuiBase;
 import fi.dy.masa.malilib.gui.button.ButtonBase;
 import fi.dy.masa.malilib.gui.button.ButtonGeneric;
 import fi.dy.masa.malilib.gui.widgets.WidgetBase;
@@ -43,22 +45,28 @@ public abstract class WidgetListMaterialListMixin {
         if (entryWidget == null) return;
 
         Minecraft client = Minecraft.getInstance();
-        ItemStack displayStack = materialEntry.getStack().copy();
-        displayStack.setCount(1);
+        var key = new FillMaterialCalculator.ItemStackKey(materialEntry.getStack());
+        var view = (MaterialListReplacementRefresh) this.gui;
 
         String locateLabel = StringUtils.translate("litematica_container_filler.gui.button.material_locate");
         int locateWidth = Math.max(42, client.font.width(locateLabel) + 8);
         int locateX = this.lcf$getAdaptiveButtonX(entryWidget, locateWidth);
         int buttonY = entryWidget.getY() + ((entryWidget.getHeight() - 20) >> 1);
         ButtonGeneric locateButton = new ButtonGeneric(locateX, buttonY, locateWidth, 20, locateLabel);
-        locateButton.setHoverStrings(StringUtils.translate("litematica_container_filler.gui.tooltip.material_locate_button"));
+        String locateHint = StringUtils.translate("litematica_container_filler.gui.tooltip.material_locate_button");
+        if (view.lcf$getMaterialLocations(key).isEmpty()) {
+            locateButton.setHoverStrings(locateHint, StringUtils.translate("litematica_container_filler.message.material_locate_none"));
+        } else {
+            locateButton.setHoverStrings(locateHint);
+        }
         locateButton.setActionListener((clickedButton, mouseButton) -> {
-            int count = HighlightScanner.focusMaterialContainers(displayStack, Minecraft.getInstance());
-            if (Minecraft.getInstance().player != null) {
-                String key = count > 0
+            int count = HighlightScanner.focusMaterialContainers(view.lcf$getMaterialLocations(key), client);
+            if (count > 0) GuiBase.openGui(null);
+            if (client.player != null) {
+                String message = count > 0
                         ? "litematica_container_filler.message.material_locate_found"
                         : "litematica_container_filler.message.material_locate_none";
-                Minecraft.getInstance().player.sendOverlayMessage(Component.translatable(key, count));
+                client.player.sendOverlayMessage(Component.translatable(message, count));
             }
         });
         ((WidgetContainerInvoker) entryWidget).lcf$addWidget(locateButton);
