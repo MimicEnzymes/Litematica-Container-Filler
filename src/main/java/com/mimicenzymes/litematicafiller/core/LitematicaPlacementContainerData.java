@@ -67,21 +67,6 @@ public class LitematicaPlacementContainerData {
         return snapshot.schematicKeyByWorldPos().get(worldPos);
     }
 
-    /**
-     * World positions of the container block entities stored in one placement, read from the schematic's
-     * block entity map instead of scanning the placement's whole volume.
-     */
-    public static Set<BlockPos> getContainerPositions(SchematicPlacement placement) {
-        Set<BlockPos> positions = new HashSet<>();
-        if (placement == null) return positions;
-
-        try {
-            forEachContainer(placement, MinecraftClient.getInstance(), (worldPos, nbt) -> positions.add(worldPos));
-        } catch (Exception ignored) {
-        }
-        return positions;
-    }
-
     private static Snapshot buildSnapshot() {
         Map<BlockPos, NbtCompound> nbtByWorldPos = new HashMap<>();
         Map<BlockPos, String> schematicKeyByWorldPos = new HashMap<>();
@@ -93,7 +78,7 @@ public class LitematicaPlacementContainerData {
                 if (placement == null || !placement.isEnabled()) continue;
 
                 String schematicKey = SchematicMaterialReplacementContext.keyForPlacement(placement);
-                forEachContainer(placement, client, (worldPos, nbt) -> {
+                forEachContainer(placement, client, null, (worldPos, nbt) -> {
                     positions.add(worldPos);
                     nbtByWorldPos.put(worldPos, nbt.copy());
                     schematicKeyByWorldPos.put(worldPos, schematicKey);
@@ -110,11 +95,14 @@ public class LitematicaPlacementContainerData {
         );
     }
 
-    private static void forEachContainer(SchematicPlacement placement, MinecraftClient client, BiConsumer<BlockPos, NbtCompound> consumer) {
+    /** Visit stored block entities at their transformed coordinates, even outside loaded chunks. */
+    public static void forEachContainer(SchematicPlacement placement, MinecraftClient client,
+                                        Set<String> regions, BiConsumer<BlockPos, NbtCompound> consumer) {
         LitematicaSchematic schematic = placement.getSchematic();
         if (schematic == null) return;
 
         for (String regionName : placement.getSubRegionBoxes(RequiredEnabled.PLACEMENT_ENABLED).keySet()) {
+            if (regions != null && !regions.contains(regionName)) continue;
             SubRegionPlacement regionPlacement = placement.getRelativeSubRegionPlacement(regionName);
             LitematicaBlockStateContainer container = schematic.getSubRegionContainer(regionName);
             Map<BlockPos, ?> regionBlockEntities = schematic.getBlockEntityMapForRegion(regionName);
